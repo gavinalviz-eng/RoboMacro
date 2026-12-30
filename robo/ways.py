@@ -2,6 +2,7 @@
 They become links of the engine's map (hivemind/chain.py), which checks from above that you really are in that field, and
 leaves out a way that missed twice in a row for three days."""
 import json
+import threading
 import time
 
 from pathlib import Path
@@ -68,6 +69,8 @@ def to_path(events):
         if dt > 0.005:
             out.append(f"go {dt * v / 4:.2f}" if held & set("wasd") else f"wait {dt:.3f}")
         last = t
+        if kind == "speed":
+            continue
         if key in ",.":
             if kind == "down":
                 out.append(f"rot {'l' if key == ',' else 'r'} 1")
@@ -89,10 +92,29 @@ class Again(Exception):
 def record(g, ctl, pressed, camera, most=120, wait=180):
     """Watch the keys until you stand still for STILL seconds. pressed(key), camera() = the mouse or an arrow key turns the
     view. The clock starts with your first key. Returns the events; raises Again with the reason when they can't be used."""
-    events, held, v = [], set(), g.speed()  # (read once: reading it later would miss keys)
+    events, held, v = [], set(), g.speed()
+    speed, done = [v], threading.Event()
+    threading.Thread(target=_watch_speed, args=(g, speed, done), daemon=True).start()  # (here it would miss keys)
+    try:
+        return _record(ctl, pressed, camera, most, wait, events, held, speed)
+    finally:
+        done.set()
+
+
+def _watch_speed(g, speed, done):
+    while not done.wait(0.1):
+        speed[0] = g.speed()
+
+
+def _record(ctl, pressed, camera, most, wait, events, held, speed):
+    v = speed[0]
     begin, first, last, turning, shown = time.time(), None, time.time(), 0, None
     while True:
         now = time.time()
+        if speed[0] != v:  # Haste or a morph came or went: up to here it was the old speed
+            if held:
+                events.append((now, "speed", "", v))
+            v = speed[0]
         for k in KEYS:
             if pressed(k) != (k in held):
                 kind = "up" if k in held else "down"
@@ -152,7 +174,9 @@ class Failed(Exception):
 
 
 def _teach(g, ctl, field, pressed, camera):
-    from hivemind import chain, rbc
+    from hivemind import chain, pace, rbc
+    if not g.__dict__.get("measured"):
+        pace.check(g, ctl)
     ctl.status("Going to Robo Bear by myself first. Hands off the keyboard and mouse")
     if not rbc.go_robo(g, ctl, fresh=True):
         raise Failed("I couldn't get to Robo Bear. Run the path test in the Setup tab until it says PASSED, then teach again")
@@ -285,7 +309,9 @@ def learn(g, ctl, fields):
     left. What was tried is remembered, so it can be stopped and goes on there next time."""
     from hivemind import chain, rbc
     from hivemind.game import TO_FIELD
+    from hivemind import pace
     install()
+    pace.check(g, ctl)
     if not rbc.go_robo(g, ctl, fresh=True):  # (a reset first: with a full backpack no straight way is taken)
         ctl.log("I can't get to Robo Bear, so I can't learn. Run the path test first", "err")
         return None

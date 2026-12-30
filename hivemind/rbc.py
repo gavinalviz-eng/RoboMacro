@@ -24,7 +24,7 @@ import numpy as np
 from robo import plan
 from robo import bees as bee_order
 
-from . import reconnect, seek, tasks, win
+from . import pace, reconnect, seek, tasks, win
 from .lookout import Lookout
 
 # The owner's route (shown live, 4 of 4 on 2026-12-14): glide past Rose, hug the yellow badge building's left side
@@ -992,6 +992,8 @@ def prepare(g, ctl, m, state):
                 m = _choose(g, ctl, u["at"], m)
                 if m and m.get("cogs") is not None and cogs is not None and m["cogs"] < cogs:
                     ctl.log(f"Round {rnd} upgrade · {u['name']} for {cogs - m['cogs']} cogs", "info")
+                    if pace.bought(g, u["name"]):
+                        state["read_speed"] = True
                     kind = helps(u, hive)
                     if kind:
                         state["owned"][kind] = state["owned"].get(kind, 0) + 1
@@ -1891,6 +1893,7 @@ def run(g, ctl, passes=0):
     used, best, why = 0, 0, ""
     drives = plan.drives_to_buy(ctl.cfg("rbc.drives", {})) if ctl.cfg("rbc.buyDrives", False) else ()
     state = {"hive": hive, "round": 0, "bees": [], "stop_round": stop_round, "keep_cogs": 0, "used_round": {}, "missing": set(), "drives_used": {}, "sold_out": set(), "cogs": 0, "bought": [], "best": 0, "why": "", "reserve": 0, "locked": "", "used_at": {}, "owned": {}, "drive_misses": 0, "goo": bool(ctl.cfg("rbc.gooQuests", True)),
+             "read_speed": True, "joined": False,  # joined: a challenge from before, upgrades unknown
              "try_drives": False,  # drives are known to be left
              "hopeless": False, "drives": drives, "save": bool(drives)}
     first = True
@@ -1901,6 +1904,9 @@ def run(g, ctl, passes=0):
             keep_amulet(g, ctl)
             running = read_panel(g) if first and not menu_up(g) else None  # a round is on right now: straight into it
             if not running and not menu_up(g):  # between rounds: no clock running
+                if state["read_speed"]:  # at the start, and after an upgrade that changes it
+                    state["read_speed"] = False
+                    pace.check(g, ctl)
                 if state["drives"]:  # (only the drive shop needs to know: the menu shows them anyway)
                     state["cogs"] = cogs_owned(g, ctl)
                 if state["drives"] and ctl.cfg("rbc.upgradeMode", "pick") == "pick":  # cogs for your upgrades stay, until the last round
@@ -1911,6 +1917,7 @@ def run(g, ctl, passes=0):
             if running:
                 state["round"], state["cogs"] = running["round"] or 0, running["cogs"] or 0
                 ctl.log(f"Round {state['round']} is already running: joining in", "info")
+                state["joined"] = True
                 if not finish_round(g, ctl, [], state):
                     why, best = state["why"], max(best, state["best"])
                     break
@@ -1927,6 +1934,11 @@ def run(g, ctl, passes=0):
                 ctl.spent = getattr(ctl, "spent", 0) + 1  # still known when a disconnect cuts this run short
                 state.update(round=0, bees=[], reserve=0, locked="", owned={}, sold_out=set())
                 tasks.mark("rbc_digital", 0)
+                state["read_speed"] |= state["joined"]
+                pace.new_challenge(g, state["joined"])
+                state["joined"] = False
+            elif not state["round"]:
+                state["joined"] = True
             quest = prepare(g, ctl, m, state)
             if state["round"] > stop_round:
                 ctl.log(f"Round {stop_round} is done: quitting the challenge for its rewards", "info")
@@ -1958,6 +1970,7 @@ def run(g, ctl, passes=0):
         except Over as e:
             why = str(e)
             break
+    pace.new_challenge(g, state["joined"])
     claim(g, ctl, 1)  # an end screen left open hides the hive prompt from everything that comes next
     ctl.sleep(1)
     keep_amulet(g, ctl)  # a new Cog Amulet can be waiting after the rewards

@@ -14,7 +14,7 @@ DEFAULTS = {
     "settings": {"hiveSlot": 3, "moveSpeed": 28, "beeCount": 35, "keyDelay": 20, "glider": "Glider", "hiveType": "Blue",
                  "moveMethod": "Cannon", "glideStraights": True, "sprinkler": "Supreme", "sprinklerKey": 1,
                  "amuletKeepOld": True, "privateServer": "", "autoReconnect": True, "publicFallback": True,
-                 "joinMethod": "Deeplink"},
+                 "joinMethod": "Deeplink", "readSpeed": True},
     "rbc": {"passes": 1, "endAtRound": True, "stopRound": 9, "gooQuests": True, "hiveCombos": True, "dodge": True, "beeOrder": {},  # {hive colour: your order}, else robo/bees.py
             "upgradeMode": "pick", "upgrades": ["Multithread", "Credit", "Botnet", "Stack Overflow", "Optimize"],
             "cogsForUpgrades": 15,
@@ -220,7 +220,8 @@ def test_ways(g, ctl, goal=10, most=30):
     """Walk to Robo Bear and to the drive shop, over and over, until each got there `goal` times in a row at the first
     try, and report. No Robo Pass and no cogs are used: it never presses E there. When tries miss, the moment the
     glider opens is moved a little and the best one is kept, since it depends on this PC's lag and frame rate."""
-    from hivemind import rbc
+    from hivemind import pace, rbc
+    pace.check(g, ctl)
     steps, out = (0, 0.03, -0.02, 0.06, 0.09, -0.04), {}
     start = float(ctl.cfg("paths.gliderAt", rbc.GLIDER_AT))
     delays = list(dict.fromkeys(min(0.82, max(0.62, round(start + s, 3))) for s in steps))

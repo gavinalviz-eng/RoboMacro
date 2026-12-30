@@ -74,6 +74,13 @@ With "Dodge Mechsquito shots" on (**Challenge** tab), the macro watches for Mech
 
 It can also go for the bees' tokens, the most important ones for your hive colour first. That needs a trained model that knows the tokens, and none comes with the macro. Put an `.onnx` file in `settings/models` and start again. The log then says `Tokens: using ...`.
 
+## Walking speed
+
+The macro holds the keys only as long as your speed calls for. It works that out like this:
+- **Your own speed:** at the start it reads Movespeed from the game's Settings menu, so a wrong number in the Setup tab does no harm. You can turn that off there.
+- **Buffs:** it looks at the buff icons about four times a second and counts Haste (each stack), Bear Morphs, Gummy Morph, Haste+, Oil, Super Smoothie and Mechsquito Toxin, also in the middle of a walk.
+- **Robo Bear upgrades:** Client-Side, Overfit: Blue and Stack Overflow change your speed without an icon. When it buys one it counts that, and reads your speed again before the next round.
+
 ## Between rounds and at the end
 
 All through a round the macro watches the round's panel ten times a second, also while it walks or uses items. When the panel goes away or the end screen shows, it stops what it is doing and goes on. The log says how fast it noticed.

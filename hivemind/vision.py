@@ -471,6 +471,17 @@ def speed_buffs(row, threshold=0.75):
     return found
 
 
+def toxin_stacks(row):
+    """How many stacks of Mechsquito Toxin show, None without a readable icon."""
+    for i in range(row.shape[1] // ICON):
+        cell = row[:, i * ICON:(i + 1) * ICON]
+        if not is_icon(cell):
+            return None
+        if icon_score(cell, "mechsquito_toxin") >= 0.75:
+            return _stacks(cell)
+    return None
+
+
 def sprinkler_slot(img):
     """The hotbar slot (1-7) your sprinkler is in, 0 if it isn't in the hotbar. img = the whole window. Every sprinkler
     has the same icon there (seen on a Silver and a Supreme one). Looked for at several sizes, the usual one first, and

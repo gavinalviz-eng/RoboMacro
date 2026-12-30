@@ -9,6 +9,7 @@ from hivemind import HOME as APP_FOLDER
 
 import numpy as np
 
+from . import pace
 from . import vision as V
 from . import win
 
@@ -627,9 +628,18 @@ class Game:
                     self._haste_last = (now, stacks)
                 elif now - getattr(self, "_haste_last", (0, 0))[0] < 0.6:
                     stacks = self._haste_last[1]
-                self._buff = (stacks, V.bear_morph(row), V.speed_buffs(row))
-            except Exception:
-                pass
+                bear, others = V.bear_morph(row), V.speed_buffs(row)
+                # the others too: icons slide and pop when one comes or goes, and one missed look means walking too far
+                held = self.__dict__.setdefault("_buff_seen", {})
+                held.update({x: now for x in others | ({"bear " + bear} if bear else set())})
+                still = {x for x, t in held.items() if now - t < 0.6}
+                self._toxin = V.toxin_stacks(row) or getattr(self, "_toxin", 1)
+                self._buff = (stacks, bear or next((x[5:] for x in still if x.startswith("bear ")), None),
+                              {x for x in still if not x.startswith("bear ")})
+            except Exception as e:
+                if not getattr(self, "_buff_said", False):
+                    self._buff_said = True
+                    self.ctl.log(f"Couldn't read the buff icons ({e or type(e).__name__}): walks may go too far", "warn")
         return getattr(self, "_buff", (0, None, set()))
 
     def other_speed_buffs(self):
@@ -647,13 +657,13 @@ class Game:
         while morphed, 2026-12-07). Gummy Bear Morph adds +24. Haste multiplies by 1 + 10% per stack. Always
         used, for every walk: to fields, home, and gather patterns."""
         add, mult = self._buff_effect()
-        return (max(1.0, float(self.ctl.cfg("settings.moveSpeed", 28))) + add) * mult
+        return (pace.base(self) + add) * mult
 
     def _buff_effect(self):
         """(studs added to the base speed, multiplier) from the speed buffs showing now."""
         bear = self.bear()
         others = self.other_speed_buffs()
-        add = 24 if bear == "Gummy" or "gummy_bear_morph" in others else 4 if bear else 0
+        add = (24 if bear == "Gummy" or "gummy_bear_morph" in others else 0) + (4 if bear and bear != "Gummy" else 0)
         # Coconut Haste Surge: +10 player movespeed for 2 s, shown as a second Haste icon (BSS wiki, Buffs & Debuffs)
         if getattr(self, "_haste_seen", {}).get("icons", 0) >= 2:
             add += 10
@@ -661,7 +671,7 @@ class Game:
         for name in others:
             kind, value = V.SPEED_BUFFS[name]
             if kind == "x":
-                mult *= value
+                mult *= pace.steps(getattr(self, "_toxin", 1), *pace.TOXIN) if name == "mechsquito_toxin" else value
         return add, mult
 
     def unbuffed(self, shown):
@@ -708,7 +718,8 @@ class Game:
                 if v is None or need - done > v * 0.3:
                     v = self.speed()
                 now = self.clock()
-                if glide and hop is None and max_hops > 0 and v <= GLIDE_MAX_V and need - done >= GLIDE_X * GLIDE_HOP * v + GLIDE_END * 4:
+                # (not with Haste, a morph...: they don't make the glider faster, so how far a hop goes isn't known then)
+                if glide and hop is None and max_hops > 0 and v <= GLIDE_MAX_V and abs(v - pace.base(self)) < 0.1 and need - done >= GLIDE_X * GLIDE_HOP * v + GLIDE_END * 4:
                     hop, phase, max_hops = now, 0, max_hops - 1
                     self.hops = getattr(self, "hops", 0) + 1
                     win.key_down("space")  # jump

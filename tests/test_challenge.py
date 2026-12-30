@@ -6,6 +6,7 @@ import pytest
 from tests import fakes
 
 win = fakes.install()
+from hivemind import pace
 from hivemind import chain, game, optimize, rbc, reconnect, scan, tasks  # noqa: E402
 from robo import control, plan, ways  # noqa: E402
 
@@ -21,6 +22,7 @@ class World:
         self.round, self.menu, self.panel, self.where, self.shop_at = 0, None, None, "hive", None
         self.passes, self.upgrades, self.used, self.bought, self.fields, self.digital = 0, [], [], [], [], False
         self.life = set()  # drive colours used since the last reset
+        self.reads, self.real_speed = [], 28.0
         self.over = False
 
     def open_menu(self):
@@ -90,6 +92,14 @@ class FakeGame:
         pass
 
 
+REAL_CHECK = pace.check
+
+
+@pytest.fixture(autouse=True)
+def no_menu(monkeypatch):
+    monkeypatch.setattr(pace, "check", lambda g, ctl: None)  # (the tests about it put the real one back)
+
+
 @pytest.fixture
 def play(monkeypatch, tmp_path):
     def run(world, **rbc_cfg):
@@ -108,6 +118,8 @@ def play(monkeypatch, tmp_path):
         monkeypatch.setattr(control, "SETTINGS", tmp_path)
         monkeypatch.setattr(tasks, "TIMERS", tmp_path / "timers.json")
         monkeypatch.setattr(plan, "OWN_PATHS", tmp_path)
+        monkeypatch.setattr(pace, "check", REAL_CHECK)
+        monkeypatch.setattr(scan, "read_movespeed", lambda g, ctl, gear=None: (world.reads.append(world.where) or world.real_speed, None))
         monkeypatch.setattr(scan, "account_file", lambda: tmp_path / "none.json")
         monkeypatch.setattr(chain, "_file", lambda: tmp_path / "chain.json")
         monkeypatch.setattr(ways, "FILE", tmp_path / "ways.json")
@@ -1251,3 +1263,124 @@ def test_a_missed_way_is_changed_and_changed_back(walker):
     assert g.other_ways["Rose"] != game.TO_FIELD_CANNON["Rose"]
     rbc.take_other_way(g, ctl, "Rose")
     assert "Rose" not in g.other_ways
+
+
+# ------------------------------------------------------------------ walking speed
+from hivemind import vision as V  # noqa: E402
+
+
+@pytest.fixture
+def runner(walker, monkeypatch):
+    """The real walking code; the character goes exactly as fast as the game says, whatever the macro thinks."""
+    g, ctl, clock = walker
+    for name in ("speed", "haste", "glides"):
+        g.__dict__.pop(name, None)
+    S = types.SimpleNamespace(g=g, ctl=ctl, haste=0, bear=None, others=set(), toxin=1, base=28.0, times=1.0, gone=0.0)
+    monkeypatch.setattr(V, "haste_stacks", lambda row, seen=None, now=None: S.haste)
+    monkeypatch.setattr(V, "bear_morph", lambda row: S.bear)
+    monkeypatch.setattr(V, "speed_buffs", lambda row: set(S.others))
+    monkeypatch.setattr(V, "toxin_stacks", lambda row: S.toxin)
+    g.shot, g.offset, g._reading, g.w, g.h, g.hwnd = (lambda *a, **k: None), (lambda: 21), None, 1920, 1009, None
+
+    def real():
+        v = (S.base + (24 if S.bear == "Gummy" else 4 if S.bear else 0)) * (1 + 0.1 * S.haste) * S.times
+        return v * (pace.steps(S.toxin, *pace.TOXIN) if "mechsquito_toxin" in S.others else 1) * (2 if "haste_plus" in S.others else 1)
+    nap = ctl.sleep
+
+    def sleep(s):
+        nap(s)
+        if win.held:
+            S.gone += real() * s / 4
+        if S.change:
+            S.change()
+    S.change = None
+    ctl.sleep = sleep
+    g._buff_t = 0
+
+    def go(tiles):
+        S.gone = 0.0
+        g._buff_t = 0
+        g.walk(tiles, ["w"])
+        return S.gone
+    S.go = go
+    return S
+
+
+@pytest.mark.parametrize("haste,bear,others,toxin", [
+    (0, None, (), 1), (1, None, (), 1), (10, None, (), 1), (0, "Brown", (), 1), (4, "Polar", (), 1), (0, "Gummy", (), 1),
+    (3, None, ("haste_plus",), 1), (0, None, ("mechsquito_toxin",), 1), (2, "Black", ("mechsquito_toxin",), 10)])
+def test_every_buff_walks_the_same_distance(runner, haste, bear, others, toxin):
+    S = runner
+    S.haste, S.bear, S.others, S.toxin = haste, bear, set(others), toxin
+    for tiles in (3, 20, 60):
+        assert abs(S.go(tiles) - tiles) < 0.4, (tiles, S.gone)
+
+
+def test_buffs_that_come_and_go_in_the_middle_of_a_walk(runner):
+    S, clock = runner, runner.g.clock
+    t0 = clock()
+
+    def change():
+        t = clock() - t0
+        S.haste = 0 if t < 1 else min(10, int(t * 4))
+        S.bear = "Brown" if t > 2 else None
+    S.change = change
+    assert abs(S.go(80) - 80) < 1.5, S.gone
+
+
+def test_a_morph_missed_for_one_look_still_counts(runner):
+    S, looks = runner, iter(range(10 ** 6))
+    monkey = V.bear_morph
+    V.bear_morph = lambda row: None if next(looks) % 3 == 1 else "Brown"
+    try:
+        S.bear = "Brown"
+        assert S.g.bear() == "Brown"
+        S.g._buff_t = 0
+        assert S.g.bear() == "Brown"
+    finally:
+        V.bear_morph = monkey
+
+
+def test_speed_upgrades_and_the_games_own_number(runner, monkeypatch):
+    monkeypatch.setattr(pace, "check", REAL_CHECK)
+    S, g = runner, runner.g
+    assert not pace.bought(g, "Multithread") and g.speed() == 28
+    S.times = 1.25
+    wrong = S.go(40)
+    assert wrong > 49  # (what happened before: a quarter too far)
+    assert pace.bought(g, "Client-Side") and abs(S.go(40) - 40) < 0.4
+    pace.bought(g, "Overfit: Blue")
+    pace.bought(g, "Overfit: Blue")
+    assert abs(g.speed() - 28 * 1.25 * pace.steps(2, 10, 0.95, 0.75)) < 0.01
+    # the game's number wins over the typed one, and upgrades already in it aren't counted twice
+    monkeypatch.setattr(scan, "read_movespeed", lambda g, ctl, gear=None: (40.0, None))
+    pace.check(g, S.ctl)
+    assert abs(g.speed() - 40) < 0.01
+    pace.new_challenge(g)
+    assert abs(g.speed() - 40 / (1.25 * pace.steps(2, 10, 0.95, 0.75))) < 0.01
+    for bad in ((None, "no menu"), (99.0, None)):
+        monkeypatch.setattr(scan, "read_movespeed", lambda g, ctl, gear=None: bad)
+        before = g.speed()
+        assert pace.check(g, S.ctl) is None and g.speed() == before
+    S.ctl.data["settings"]["readSpeed"] = False
+    monkeypatch.setattr(scan, "read_movespeed", lambda *a: pytest.fail("it was turned off"))
+    pace.check(g, S.ctl)
+
+
+def test_steps_between_the_first_and_the_last_level():
+    assert [round(pace.steps(n, 10, 0.95, 0.75), 3) for n in (0, 1, 10, 12)] == [1, 0.95, 0.75, 0.75]
+    assert pace.factor({"Client-Side": 1, "Stack Overflow": 1}) == 1.25 * 0.75
+
+
+def test_the_challenge_reads_the_speed_again_after_a_speed_upgrade(play):
+    W = World({}, cogs=40, offers=(("Client-Side", 5), ("Credit", 6)))
+    play(W, stopRound=3, upgradeMode="pick", upgrades=["Client-Side"])
+    first = len(W.reads)
+    V2 = World({}, cogs=40, offers=(("Credit", 6),))
+    play(V2, stopRound=3, upgradeMode="pick", upgrades=["Credit"])
+    assert len(V2.reads) == 1 and first > 1, (first, V2.reads)
+
+
+def test_haste_while_teaching_a_way():
+    ev = [(0.0, "down", "w", 28.0), (1.0, "speed", "", 28.0), (2.0, "up", "w", 56.0)]
+    assert ways.to_path(ev).splitlines() == ["down w", "go 7.00", "go 14.00", "up w"]
