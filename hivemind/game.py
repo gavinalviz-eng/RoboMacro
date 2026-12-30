@@ -1873,6 +1873,10 @@ class Game:
                     debt = 0.0
                 else:
                     raise ValueError(f"Unknown path step: {line}")
+        except BaseException:
+            if "jump" in text:  # broken off in the air: how far that carried isn't known
+                self.at = None
+            raise
         finally:
             for k in held:  # never leave a key stuck down if a path ends early or is stopped
                 win.key_up(k)
@@ -2074,7 +2078,17 @@ class Game:
                 win.tap("enter", 0.15)
             self.ctl.sleep(0.5)
 
+    resetting = False  # a respawn is going on: nothing may break it off halfway
+
     def reset(self, convert=True):
+        """See _reset."""
+        self.resetting = True
+        try:
+            return self._reset(convert)
+        finally:
+            self.resetting = False
+
+    def _reset(self, convert=True):
         """Respawn on the hive pad and point the camera away from the hive, ready for any walk path. convert=False:
         don't empty the bag first (?players only walks the hive row: it waited for the whole bag, owner 2026-12-21)."""
         self.lives += 1

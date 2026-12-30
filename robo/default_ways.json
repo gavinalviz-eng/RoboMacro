@@ -1,0 +1,8 @@
+{
+ "Rose": {"path": "down s\ngo 25.54\ndown a\ngo 4.00\nup a\ngo 3.45\nup s", "secs": 4.0, "down": [-326.0, 125.0]},
+ "Pine Tree": {"path": "down s\ngo 28.10\ndown d\ngo 0.55\nup s\ngo 76.46\ndown s\ngo 1.65\nup d\ngo 0.70\nup s", "secs": 11.7, "down": [-337.0, -212]},
+ "Cactus": {"path": "down s\ngo 28.34\nup s\nwait 0.032\ndown d\ngo 56.83\ndown s\ngo 0.35\nup d\ngo 36.70\nup s", "secs": 13.7, "down": [-194.0, -83.0]},
+ "Pumpkin": {"path": "down s\ngo 30.15\ndown d\ngo 0.46\nup s\ngo 82.39\ndown s\ngo 0.55\nup d\ngo 26.47\ndown a\ngo 2.42\nup a\ngo 12.70\nup s\nwait 0.553\ndown w\ngo 1.68\nup w", "secs": 17.7, "down": [-192.0, -171.0]},
+ "Strawberry": {"path": "down s\ngo 27.25\ndown d\ngo 0.27\nup s\ngo 55.56\ndown s\ngo 0.64\nup d\ngo 45.81\nup s\nwait 0.574\ndown a\ngo 18.37\ndown w\ngo 6.60\nup a\ngo 0.59\nup w", "secs": 19.2, "down": [-176.0, -1.0]},
+ "Spider": {"path": "down s\ngo 35.84\ndown a\ngo 15.15\nup a\ngo 45.11\ndown d\ngo 0.44\nup s\ngo 19.93\ndown space\ngo 1.91\nup space\ngo 18.61\ndown s\ngo 0.39\nup d\ngo 9.23\nup s", "secs": 16.0, "down": [-49.0, -11.0]}
+}

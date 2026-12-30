@@ -28,7 +28,7 @@ Then it goes back to Robo Bear for the next round, or ends the challenge at the 
 
 ## Good to know
 
-- **Drives on the Digital Bee.** The game gives a drive to the Digital Bee only when that bee was picked in this challenge. With "Only use drives if I have Digital Bee" ticked, no drive is touched until the macro sees it in your active bees. It always picks the Digital Bee when it is offered. One drive of each colour goes in per reset.
+- **Drives on the Digital Bee.** The game gives a drive to the Digital Bee only when that bee was picked in this challenge. With "Only use drives if I have Digital Bee" ticked, no drive is touched until the macro sees it in your active bees. With the recommended bee order it always picks the Digital Bee when it is offered, so keep it at the top of your own order too. One drive of each colour goes in per reset.
 - **Materials.** Eggs and jellies are refused, because changing your hive ends the challenge.
 - **Cog Amulets.** When the game asks, it keeps your old one.
 - **Upgrades** the macro can't afford are skipped. "Cogs to keep for upgrades" stops the drive shop from taking them all.
@@ -42,6 +42,8 @@ The macro resets only when it has to. It walks from field to field, and back to 
 - a drive is due and one was already used since the last reset (the game needs a reset in between),
 - the way on foot would take much longer, or the round is running out of time.
 
+**Paths that come with it:** Rose, Pine Tree, Cactus, Pumpkin, Strawberry and Spider. They were recorded in the real game by the macro's owner. A path you teach yourself replaces the one that came with it. If one misses twice with your glider or speed, the macro leaves it out and resets instead.
+
 **Let it find the quickest ways:** open **Travel** and click **Find ways to all fields**. From Robo Bear it tries flying and walking to each field, the quickest option first. It checks from above that it landed in the right field, times it, and keeps the quickest way that works twice. It can also go through a nearer field when that's quicker. This can take a few hours and uses no Robo Pass. You can stop it, and it goes on from there next time. Do it on a private server without speed buffs.
 
 **Or show it a way yourself:** open **Travel**, pick a field and click **Teach it**. The macro goes to Robo Bear, then a green note at the top of the screen says it's your turn: go to the field with W A S D and Space, turn the camera only with the `,` and `.` keys, and stand still in the middle for 4 seconds. It checks the field, walks the way once by itself, and keeps it if that worked. Taught paths are in the `settings` folder, so they are still there after a restart. A path that misses twice in a row in a challenge is left out for three days; teach it again to use it sooner.
@@ -50,11 +52,23 @@ The macro resets only when it has to. It walks from field to field, and back to 
 
 **Sprinkler:** pick yours and its hotbar slot in **Setup and path test**. It's placed at the start of every gather, and placed again if it doesn't show.
 
-## Hive combos
+## Which bee it picks
 
-With "Prioritize bees that are in hive combos" on (**Challenge** tab), the bee it picks each round is the one that brings a hive combo closest to complete with the bees already picked. Digital Bee still goes first, because the drives go onto it. Combos that need a mutation are left out, because the bee menu doesn't show mutations. So are The Accelerators and Walk On The Wild Side, because they halve one of your boosts. Untick it to pick by the normal bee ranking.
+The **Bee priority** tab holds an order for each hive colour. Of the bees Robo Bear offers, the macro takes the one highest in the list for your colour (set in **Setup and path test**). Move bees up and down as you like; **Recommended order** brings the ready-made one back.
+
+The ready-made orders:
+
+- **Blue** follows the numbered pick order in [cixgaming's blue hive guide](https://cixgaming.com/articles/bee-swarm-robo-bear-challenge-blue-hive/): Digital, Vicious and Tadpole, then the bees that make Focus, then fighters, with Buoyant last.
+- **Red** follows [Output Lag](https://outputlag.com/guides/bee-swarm-robo-bear-challenge/): Digital, Vicious, then the Focus bees with Precise and Spicy, Vector late, and Festive, Baby, Puppy and Gummy at the end.
+- **White**: no guide gives an order for it, so this one is put together from the general advice of Output Lag and [BSSMeta](https://bssmeta.org/database/activities/robo-bear-challenge), with Vector higher.
+
+The guides name groups of bees, not all 46 one by one, so the places inside a group are a judgement call.
+
+With "Prioritize bees that are in hive combos" on (**Challenge** tab), a bee that belongs to a combo moves up, the more so the closer the combo is to complete, and a bee that completes one goes before almost everything. The top bee of your list still goes first. Combos that need a mutation are left out, because the bee menu doesn't show mutations. So are The Accelerators and Walk On The Wild Side, because they halve one of your boosts. Untick it to go by the list alone.
 
 ## Between rounds and at the end
+
+All through a round the macro watches the round's panel ten times a second, also while it walks or uses items. When the panel goes away or the end screen shows, it stops what it is doing and goes on. The log says how fast it noticed.
 
 After every round the macro goes back to Robo Bear by itself and starts the next one. If Roblox disconnects it rejoins, claims a hive and carries on.
 

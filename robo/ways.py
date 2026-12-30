@@ -4,6 +4,8 @@ leaves out a way that missed twice in a row for three days."""
 import json
 import time
 
+from pathlib import Path
+
 from hivemind import HOME
 
 FILE = HOME / "settings" / "paths" / "from robo bear.json"
@@ -12,11 +14,24 @@ KEYS = {"w": 0x57, "a": 0x41, "s": 0x53, "d": 0x44, "space": 0x20, ",": 0xBC, ".
 STILL = 4.0  # standing still this long ends a recording
 
 
-def load():
+DEFAULTS = Path(__file__).resolve().parent / "default_ways.json"  # the ways that come with the macro, for everyone
+
+
+def _read(file):
     try:
-        return json.loads(FILE.read_text(encoding="utf-8"))
+        return json.loads(file.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
+
+
+def load():
+    """Your own ways. A field that is null: you clicked Forget it for the one that came with the macro."""
+    return _read(FILE)
+
+
+def known():
+    """The ways in use: those that came with the macro, and yours in their place where you have one."""
+    return {f: w for f, w in {**_read(DEFAULTS), **load()}.items() if w}
 
 
 def save(ways):
@@ -27,7 +42,7 @@ def save(ways):
 def install():
     """Put the taught ways into the map. Returns the fields they go to."""
     from hivemind import chain
-    ways = load()
+    ways = known()
     chain.LINKS[:] = [x for x in chain.LINKS if x["a"] != BEAR] + [
         {"a": BEAR, "b": f"field:{f}", "path": w["path"], "yaw": chain.PLACES[BEAR][2], "glide": w.get("hops", False), "secs": w["secs"],
          "down": w["down"]} for f, w in ways.items() if f in chain.COLOURS]
@@ -38,6 +53,8 @@ def install():
 def forget(field):
     ways = load()
     ways.pop(field, None)
+    if field in _read(DEFAULTS):
+        ways[field] = None
     save(ways)
     install()
 
@@ -161,7 +178,7 @@ def _teach(g, ctl, field, pressed, camera):
 
 
 # ---------------------------------------------------------------- finding the quickest way by itself
-TRIED = FILE.with_name("tried from robo bear.json")
+TRIED = FILE.with_name("tried from robo bear 2.json")  # (2: the first tries aimed from a wrong spot on the map)
 FLIGHT = 1.28  # a glider covers this many times what walking does (the engine measured it)
 WORST = 40  # seconds longer than the usual way with a reset: not worth trying
 

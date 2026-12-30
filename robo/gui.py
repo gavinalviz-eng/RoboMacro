@@ -5,7 +5,7 @@ import sys
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from . import control, plan, ways
+from . import bees, control, plan, ways
 
 FIELDS = ("Pine Tree", "Rose", "Cactus", "Pumpkin", "Strawberry", "Spider", "Bamboo", "Pineapple", "Stump", "Mountain Top",
           "Mushroom", "Sunflower", "Dandelion", "Blue Flower", "Clover", "Pepper")
@@ -44,7 +44,7 @@ class App:
 
         tabs = ttk.Notebook(root)
         tabs.pack(fill="both", expand=True, padx=14, pady=(0, 14))
-        for name, build in (("Challenge", self.t_run), ("Upgrades", self.t_upgrades), ("Materials", self.t_materials),
+        for name, build in (("Challenge", self.t_run), ("Bee priority", self.t_bees), ("Upgrades", self.t_upgrades), ("Materials", self.t_materials),
                             ("Buy drives", self.t_drives), ("Setup and path test", self.t_setup),
                             ("Travel", self.t_travel)):
             f = ttk.Frame(tabs, padding=16, style="Card.TFrame")
@@ -145,6 +145,65 @@ class App:
         self.logbox.pack(fill="both", expand=True)
         for k, c in KIND.items():
             self.logbox.tag_configure(k, foreground=c)
+
+    def t_bees(self, f):
+        self.head(f, "Which bee it takes first", "Each time Robo Bear offers bees, it takes the one that is highest in this list. "
+                  "With hive combos on (Challenge tab), a bee that belongs to a combo can go before a higher one.")
+        row = ttk.Frame(f, style="Card.TFrame")
+        row.pack(fill="x", pady=(0, 6))
+        ttk.Label(row, text="Order for a", style="Card.TLabel").pack(side="left")
+        hive = self.bee_hive = tk.StringVar(value=self.cfg["settings"].get("hiveType", "Blue"))
+        pick = ttk.Combobox(row, values=("Blue", "Red", "White"), state="readonly", width=8, textvariable=hive)
+        pick.pack(side="left", padx=8)
+        ttk.Label(row, text="hive", style="Card.TLabel").pack(side="left")
+        note = tk.StringVar()
+        ttk.Label(row, textvariable=note, style="Dim.TLabel").pack(side="left", padx=14)
+        box = ttk.Frame(f, style="Card.TFrame")
+        box.pack(fill="both", expand=True, pady=4)
+        t = self.bee_list = ttk.Treeview(box, show="tree", selectmode="extended", height=14)
+        sb = ttk.Scrollbar(box, command=t.yview)
+        t.configure(yscrollcommand=sb.set)
+        t.pack(side="left", fill="both", expand=True)
+        sb.pack(side="left", fill="y")
+        side = ttk.Frame(box, style="Card.TFrame")
+        side.pack(side="left", padx=12, anchor="n")
+
+        def show(select=()):
+            y, now = t.yview()[0], bees.order(self.cfg["rbc"]["beeOrder"], hive.get())
+            t.delete(*t.get_children())
+            for i, b in enumerate(now, 1):
+                t.insert("", "end", iid=b, text=f"{i}.  {b} Bee")
+            t.selection_set(select)
+            t.yview_moveto(y)
+            if select:
+                t.see(select[0])
+            used = self.cfg["settings"].get("hiveType", "Blue")
+            note.set(("Your own order" if self.cfg["rbc"]["beeOrder"].get(hive.get()) else "Recommended order")
+                     + (", in use now" if used == hive.get() else f" (your hive is set to {used} in Setup)"))
+
+        def move(to):
+            """to(place, how many are selected, how long the list is) -> where the first of them goes."""
+            now, sel = bees.order(self.cfg["rbc"]["beeOrder"], hive.get()), t.selection()
+            if not sel:
+                return
+            sel = [b for b in now if b in sel]
+            rest = [b for b in now if b not in sel]
+            at = max(0, min(len(rest), to(now.index(sel[0]), len(rest))))
+            self.cfg["rbc"]["beeOrder"][hive.get()] = rest[:at] + sel + rest[at:]
+            control.save(self.cfg)
+            show(sel)
+
+        def recommended():
+            self.cfg["rbc"]["beeOrder"].pop(hive.get(), None)
+            control.save(self.cfg)
+            show()
+        for text, c in (("To the top", lambda: move(lambda i, n: 0)), ("Move up", lambda: move(lambda i, n: i - 1)),
+                        ("Move down", lambda: move(lambda i, n: i + 1)), ("To the bottom", lambda: move(lambda i, n: n)),
+                        ("Recommended order", recommended)):
+            ttk.Button(side, text=text, command=c).pack(fill="x", pady=4)
+        pick.bind("<<ComboboxSelected>>", lambda _: show())
+        f.bind("<Map>", lambda _: show(t.selection()))  # (the hive colour can be changed in Setup)
+        show()
 
     def t_upgrades(self, f):
         self.head(f, "Which upgrades it buys")
@@ -360,7 +419,7 @@ class App:
 
     # ---------------------------------------------------------------- doing things
     def show_taught(self):
-        self.taught.set("Known from Robo Bear: " + (", ".join(f"{k} ({w['secs']:.0f} s)" for k, w in sorted(ways.load().items())) or "none yet"))
+        self.taught.set("Known from Robo Bear: " + (", ".join(f"{k} ({w['secs']:.0f} s)" for k, w in sorted(ways.known().items())) or "none yet"))
 
     def learn(self, fields):
         if not self.ctl.go(control.learn(fields), "Finding the quickest ways"):
@@ -371,9 +430,9 @@ class App:
             self.status.set("Already running")
 
     def forget(self):
-        w = ways.load()
+        w = ways.known()
         if w.pop(self.teach_field.get(), None):
-            ways.save(w)
+            ways.forget(self.teach_field.get())
         self.show_taught()
 
     def start(self):

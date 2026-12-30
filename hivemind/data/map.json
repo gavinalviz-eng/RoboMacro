@@ -109,7 +109,7 @@
   "shop:Coconut Cave": [-251, 640, 0],
   "shop:Petal Shop": [-659, 490, 0],
   "shop:Gummy Bear's Lair": [4, 629, 0],
-  "shop:Robo Bear's Shop": [-655, 71, 2],
+  "shop:Robo Bear's Shop": [-477, 137, 2],
   "shop:Star Hall": [93, 374, 0],
   "shop:Moon Amulet Generator": [23, -78, 0],
   "shop:Wind Shrine": [-489, 409, 2],
@@ -120,7 +120,7 @@
   "giver:dapperBear": [516, -498, 5],
   "giver:onett": [-2, -530, 4],
   "giver:gummyBear": [4, 629, 0],
-  "giver:roboBear": [-633, 60, 2],
+  "giver:roboBear": [-455, 126, 2],
   "giver:beeBear": [-129, 266, 0],
   "by hive 1": [-190, 330, 0]
  },

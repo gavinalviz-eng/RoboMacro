@@ -22,6 +22,7 @@ from hivemind import HOME
 import numpy as np
 
 from robo import plan
+from robo import bees as bee_order
 
 from . import reconnect, tasks, win
 
@@ -31,7 +32,7 @@ from . import reconnect, tasks, win
 TO_ROBO = ("cannon\nrot r 2\ndown e w\nwait 0.1\nup e\nwait 0.66\ntap space\ntap space\nwait 4.2\ndown d\nwait 1.6\n"
            "up d\nwait 2.6\nup w\nwait 0.2\nw 6.5 s")
 ROUND_SECS = 300
-_STOPS = ("Stop", "NoRoblox", "Abort")  # errors that always go on up: the stop button, Roblox gone
+_STOPS = ("Stop", "NoRoblox", "Abort", "RoundOver")  # errors that always go on up: the stop button, Roblox gone
 
 
 # ------------------------------------------------------------------ reading the screen
@@ -403,7 +404,14 @@ def combo_bonus(b, have=(), gifted=(), hive="Blue", left=99):
     return best
 
 
-def pick_bee(bees, have=(), hive="Blue", rnd=1, combos=False, gifted=(), left=99):
+def pick_bee(bees, have=(), hive="Blue", rnd=1, combos=False, gifted=(), left=99, order=None):
+    """The best of the offered bees. order: the Bee priority tab's list; without one, the engine's own points."""
+    def by_order(b):
+        v = bee_order.rank(b["name"], order) + (0.9 if b["gifted"] else 0) + min(b["level"], 30) * 0.03
+        if combos and b["name"] == order[0] + " Bee" and b["name"] not in have:
+            return v + 200  # the top of the list isn't given up for a combo
+        return v + (combo_bonus(b, have, gifted, hive, left)[0] if combos else 0)
+
     def score(b):
         v = BEES.get(b["name"], 40) + b["level"] * 0.5 + (4 if b["gifted"] else 0)
         if combos:
@@ -419,7 +427,7 @@ def pick_bee(bees, have=(), hive="Blue", rnd=1, combos=False, gifted=(), left=99
         if b["name"] in have and b["name"] not in ("Precise Bee", "Buoyant Bee", "Tadpole Bee", "Vector Bee", "Spicy Bee"):
             v -= 25  # one is enough of the support bees
         return v
-    return max(bees, key=score) if bees else None
+    return max(bees, key=by_order if order else score) if bees else None
 
 
 # Upgrades (RBC guide tier list + blessing guide), 3 = always, 2 = good, 1 = fine; not listed = never bought.
@@ -712,18 +720,85 @@ class _Enough(Exception):
 def _keep(g, what):
     """Save the screen: the menus and end screens nobody has recorded yet (also training material)."""
     try:
-        from PIL import Image
+        img, name = g.shot(0, 0, g.w, g.h), f"{time.strftime('%H%M%S')}_{what}.jpg"
         d = HOME / "settings" / "captures" / time.strftime("%Y-%m-%d") / "rbc"
-        d.mkdir(parents=True, exist_ok=True)
-        Image.fromarray(np.clip(g.shot(0, 0, g.w, g.h), 0, 255).astype(np.uint8)).save(
-            d / f"{time.strftime('%H%M%S')}_{what}.jpg", quality=92)
     except Exception:
-        pass
+        return
+
+    def work():  # (beside the clicking: writing it took longer than a click)
+        try:
+            from PIL import Image
+            d.mkdir(parents=True, exist_ok=True)
+            Image.fromarray(np.clip(img, 0, 255).astype(np.uint8)).save(d / name, quality=92)
+        except Exception:
+            pass
+    threading.Thread(target=work, daemon=True).start()
 
 
 def _click(g, ctl, at, wait=0.6):
     g.click_at(int(at[0]), int(at[1]))
     ctl.sleep(wait)
+
+
+def _tap_at(g, ctl, at):
+    """A quick click on one of the challenge's menus (0.2 s instead of 1.4), the mouse off the buttons again right after."""
+    if g.shift_locked():
+        g.shift_lock(False)
+    g.quick_click(int(at[0]), int(at[1]))
+    win.mouse_move(g.x + 350, g.y + g.offset() + 100)
+
+
+def _frame(g):
+    """The menu's place in small, for telling whether it changed."""
+    return np.asarray(g.shot(*_menu_box(g)))[::4, ::4, :3].astype(np.int16)
+
+
+def _differ(a, b):
+    return a.shape != b.shape or float((np.abs(a - b).max(-1) > 25).mean()) > 0.004
+
+
+def _changed(g, ctl, before, secs):
+    """Wait until the menu's picture isn't `before` any more and stands still again. False: it never changed."""
+    t0, old = time.time(), before
+    while time.time() - t0 < secs:
+        ctl.sleep(0.04)
+        now = _frame(g)
+        if _differ(now, before) and not _differ(now, old):
+            return True
+        old = now
+    return _differ(old, before)
+
+
+def _same(a, b):
+    """Two readings of the same menu, with nothing chosen in between?"""
+    key = lambda m: m and (m["screen"], m["cogs"], [(x["name"], x.get("level"), x.get("cost")) for x in
+                                                    m.get("quests", []) + m.get("bees", []) + m.get("upgrades", [])])
+    return key(a) == key(b)
+
+
+def _choose(g, ctl, at, old, secs=6):
+    """Click a choice of the menu `old` and return the menu that comes next, as soon as it's there. Nothing happened: once
+    more with a slow, sure click, but only after a new look says that the same menu is still open."""
+    t0, before, again = time.time(), _frame(g), False
+    _tap_at(g, ctl, at)
+    while time.time() - t0 < secs:
+        _changed(g, ctl, before, 0.5)
+        m = read_menu(g) if menu_up(g) else None
+        if m is None:
+            if panel_up(g.shot(*_panel_box(g))):
+                return None
+            ctl.sleep(0.05)
+            continue
+        whole = len(m.get("quests", (0, 0))) >= 2 and len(m.get("bees", (0, 0, 0))) >= 3
+        if not _same(m, old) and (whole or time.time() - t0 > 1.2):  # (fewer than usual: maybe still being drawn)
+            return m
+        if _same(m, old) and time.time() - t0 > 1.8:
+            if again:
+                return m
+            again, before = True, _frame(g)
+            _click(g, ctl, at, 0.8)
+            t0 = max(t0, time.time() - 1.0)
+    return read_menu(g) if menu_up(g) else None
 
 
 def _wait_menu(g, ctl, secs=8, screens=None):
@@ -732,7 +807,7 @@ def _wait_menu(g, ctl, secs=8, screens=None):
         m = read_menu(g) if menu_up(g) else None
         if m and (screens is None or m["screen"] in screens):
             return m
-        ctl.sleep(0.3)
+        ctl.sleep(0.05)
     return None
 
 
@@ -756,11 +831,16 @@ def start_choice(lines):
     return None
 
 
+_CHOICE = re.compile(r"\b(start|begin|enter|cancel|yes|no|robo pass|confirm|ok|spend|quit|shop)\b", re.I)
+
+
 def open_round(g, ctl, may_spend):
     """At Robo Bear's pad: talk, and start the next round. Returns (menu, spent a pass). Raises Over when the only
     choice is a new challenge and no pass may be spent."""
+    if g.shift_locked():
+        g.shift_lock(False)
     g.tap("e")
-    ctl.sleep(1)
+    ctl.sleep(0.15)
     spent, chose, t0, seen, next_at = False, False, time.time(), [], None
     while time.time() - t0 < 45:
         m = read_menu(g) if menu_up(g) else None
@@ -768,7 +848,7 @@ def open_round(g, ctl, may_spend):
             return m, spent
         if chose and not spent and next_at:  # carrying on: only talk left, so click through it without reading
             g.quick_click(*next_at)  # (the box is below the menu, so a click too many hits nothing)
-            ctl.sleep(0.25)
+            ctl.sleep(0.05)
             continue
         lines = _dialogue(g, ctl)
         seen = [t for t, _ in lines] or seen
@@ -783,21 +863,24 @@ def open_round(g, ctl, may_spend):
                 raise Over("no challenge is running and no Robo Pass may be used")
             ctl.log(f"Robo Bear: starting round {rnd}" if rnd else "Robo Bear: starting a new challenge (1 Robo Pass)", "ok")
             chose, spent = True, kind == "new"
-            _click(g, ctl, at)
+            _tap_at(g, ctl, at)
+            ctl.sleep(0.1)
             continue
         if chose and spent:  # "spend a Robo Pass?": yes, it was allowed
             yes = next((p for t, p in lines if t.strip(" .!•·").lower() in ("yes", "confirm", "ok")), None)
             if yes:
                 _keep(g, "confirm")
-                _click(g, ctl, yes)
+                _tap_at(g, ctl, yes)
+                ctl.sleep(0.1)
                 continue
         cont = next((p for t, p in lines if "click to" in t.lower()), None)
         if cont:
             next_at = int(cont[0]), int(cont[1])
             g.quick_click(*next_at)
-            ctl.sleep(0.3)
+        elif next_at and lines and not any(_CHOICE.search(t) for t, _ in lines):
+            g.quick_click(*next_at)  # still typing its text out: a click shows all of it (never while there's a choice)
         else:
-            ctl.sleep(0.3)
+            ctl.sleep(0.05)
     _keep(g, "dialogue_stuck")
     raise Over("Robo Bear's menu didn't open; the dialogue said: " + " / ".join(seen)[:200])
 
@@ -814,6 +897,7 @@ def prepare(g, ctl, m, state):
     rnd = m["round"] or state["round"] + 1
     last = state["stop_round"] if state["stop_round"] < NO_END else rnd + 5  # how far ahead a cog upgrade has to pay off
     power = 0  # cogs spent on attack and pollen upgrades this round
+    picked, starts = None, 0
     rerolled, bought = False, 0 if rnd <= state["stop_round"] else 99  # past the last round: just start, then quit
     for _ in range(60):
         ctl.sleep(0.05)
@@ -844,19 +928,18 @@ def prepare(g, ctl, m, state):
             if poor(best, hive, rnd, state["goo"]) and not rerolled and m["reroll"] and m["reroll"]["left"]:
                 ctl.log("Rerolling the quests: " + "; ".join(map(say, m["quests"])), "info")
                 rerolled = True
-                _click(g, ctl, m["reroll"]["at"], 1)
-                m = _wait_menu(g, ctl, 5)
+                m = _choose(g, ctl, m["reroll"]["at"], m)
                 continue
             ctl.log(f"Round {rnd} quest · {say(best)}", "info")
             quest = best["objectives"]
             state["quest"] = best
             tell_alt(ctl, next_step(quest, state, ctl))  # it's there before the menus are done
-            _click(g, ctl, best["at"], 0.8)
-            m = _wait_menu(g, ctl, 5)
+            m = _choose(g, ctl, best["at"], m)
         elif m["screen"] == "bee":
             combos, stars = bool(ctl.cfg("rbc.hiveCombos", True)), state.setdefault("gifted", [])
-            left = max(0, last - rnd)
-            b = pick_bee(m["bees"], state["bees"], hive, rnd, combos, stars, left)
+            left = 2 * max(0, last - rnd)  # (two more every round)
+            b = pick_bee(m["bees"], state["bees"], hive, rnd, combos, stars, left,
+                         bee_order.order(ctl.cfg("rbc.beeOrder", {}), hive))
             if b is None:
                 stuck += 1
                 if stuck > 6:
@@ -864,15 +947,16 @@ def prepare(g, ctl, m, state):
                 m = _wait_menu(g, ctl, 2)
                 continue
             _, combo, got, size = combo_bonus(b, state["bees"], stars, hive, left) if combos else (0, "", 0, 0)
-            state["bees"].append(b["name"])
-            if b["gifted"]:
-                stars.append(b["name"])
+            if not picked or not _same(picked, m):  # (the click missed twice: it's the same choice again)
+                state["bees"].append(b["name"])
+                if b["gifted"]:
+                    stars.append(b["name"])
+            picked = m
             if b["name"] == "Digital Bee":
                 tasks.mark("rbc_digital", 1)  # kept, for a challenge that's carried on later
             ctl.log(f"Round {rnd} bee · {b['name']} (from {', '.join(x['name'] for x in m['bees'])})"
                     + (f" · hive combo {combo}: {got} of {size}" if combo else ""), "info")
-            _click(g, ctl, b["at"], 0.8)
-            m = _wait_menu(g, ctl, 5)
+            m = _choose(g, ctl, b["at"], m)
         else:
             u = pick_upgrade(m["upgrades"], m["cogs"], keep=state["keep_cogs"], hive=hive, rnd=rnd,
                              field=pick_field(quest, hive), last_round=last) if bought < 8 else None
@@ -904,8 +988,7 @@ def prepare(g, ctl, m, state):
             if u:
                 bought += 1
                 cogs = m["cogs"]
-                _click(g, ctl, u["at"], 0.8)
-                m = _wait_menu(g, ctl, 5)
+                m = _choose(g, ctl, u["at"], m)
                 if m and m.get("cogs") is not None and cogs is not None and m["cogs"] < cogs:
                     ctl.log(f"Round {rnd} upgrade · {u['name']} for {cogs - m['cogs']} cogs", "info")
                     kind = helps(u, hive)
@@ -921,7 +1004,14 @@ def prepare(g, ctl, m, state):
                     raise Over("couldn't find START ROUND")
                 m = _wait_menu(g, ctl, 2)
                 continue
-            _click(g, ctl, m["start"], 1)
+            starts += 1
+            if starts == 1:
+                _tap_at(g, ctl, m["start"])
+                t = time.time()
+                while time.time() - t < 1.5 and not panel_up(g.shot(*_panel_box(g))):
+                    ctl.sleep(0.05)
+            else:  # it missed: slow and sure
+                _click(g, ctl, m["start"], 1)
             m = None
     raise Over("the menus took too many steps")
 
@@ -1136,11 +1226,102 @@ def empty_on_foot(g, ctl):
     return True
 
 
+class RoundOver(Exception):
+    """The referee saw the round end: whatever is going on (walking, flying, using items) stops here."""
+
+
+class Referee:
+    """Watches the round's panel and the end screen ten times a second, all through a round and beside everything else.
+    Its verdict ("beaten" or "failed") breaks into the next pause of whatever is running (Control.sleep calls check())."""
+    SURE = 0.35  # seconds the panel has to be gone: a flash can hide it for a frame or two
+
+    def __init__(self, g, ctl, state):
+        self.g, self.ctl, self.state = g, ctl, state
+        self.verdict, self.seen, self.gone, self.looks, self.ended = None, False, None, 0, 0.0
+        self.quiet, self.on = {}, True
+
+    def start(self):
+        self.ctl.interrupt = self.check
+        threading.Thread(target=self._watch, daemon=True).start()
+        return self
+
+    def stop(self):
+        self.on, self.ctl.interrupt = False, None
+
+    def _watch(self):
+        while self.on and not self.verdict:
+            try:
+                self.poll()
+            except Exception:  # (Roblox minimized or gone for a moment: look again)
+                pass
+            time.sleep(0.1)
+
+    def poll(self):
+        g, now = self.g, time.time()
+        up = panel_up(g.shot(*_panel_box(g)))
+        if menu_up(g):  # the end screen has the menu's green title; its words say for sure
+            x0, y0, w, h = _menu_box(g)
+            if parse_end(_lines(g.shot(x0, y0, w, h))):
+                self.ended, self.verdict = now, "failed"
+                return
+        if up:
+            self.seen, self.gone, self.looks = True, None, 0
+        elif self.seen:
+            self.gone, self.looks = self.gone or now, self.looks + 1
+            if self.looks >= 3 and now - self.gone >= self.SURE:
+                self.ended, self.verdict = self.gone, "beaten"
+
+    def check(self):
+        """Called in every pause: raises RoundOver once there's a verdict. Not in the middle of a respawn (that would leave
+        you nowhere), and only once a second, so that what was going on can tidy up."""
+        me = threading.get_ident()
+        if not self.verdict or getattr(self.g, "resetting", False) or time.time() < self.quiet.get(me, 0):
+            return
+        self.quiet[me] = time.time() + 1
+        if self.verdict == "beaten" and panel_up(self.g.shot(*_panel_box(self.g))):  # there it is again: go on watching
+            self.verdict, self.gone, self.looks = None, None, 0
+            if self.on:
+                threading.Thread(target=self._watch, daemon=True).start()
+            return
+        raise RoundOver(self.verdict)
+
+
 def play(g, ctl, quest, state):
-    """One round after START ROUND: gather for the quest until the panel goes away. True = round won."""
+    """One round after START ROUND, with the referee watching. True = round won."""
+    ref = Referee(g, ctl, state).start()
+    ctl.where(f"Watching round {state['round']}")
+    try:
+        won = _play(g, ctl, quest, state)
+    except RoundOver:
+        ref.stop()  # first: from here on nothing may be broken off
+        win.release_all()
+        won = round_won(g, ctl, state, ref.verdict == "failed")
+    finally:
+        ref.stop()
+    late = f" (noticed {max(0.0, time.time() - ref.ended):.1f} s after it ended)" if ref.ended else ""
+    ctl.log(f"Round {state['round']} {'beaten' if won else 'failed'}{late}", "ok" if won else "warn")
+    ctl.where(f"Round {state['round']} {'beaten' if won else 'failed'}")
+    return won
+
+
+def round_won(g, ctl, state, failed=False):
+    """The panel went away: the quest was done (with time left), or the end screen is coming up."""
+    from . import reconnect
+    last = state["clock"]
+    if failed or menu_up(g) or last["left"] - (time.time() - last["t"]) <= 3:
+        state["end"] = claim(g, ctl)
+        if state["end"] or failed:
+            return False
+    if reconnect.disconnected(g):  # its dialog takes the panel away too, and that counted as a round done
+        raise Over("Roblox disconnected")
+    return True
+
+
+def _play(g, ctl, quest, state):
+    """Gather for the quest until the panel goes away. True = round won."""
     from .game import Lost
     t_end = time.time() + ROUND_SECS
-    last = {"left": ROUND_SECS, "t": time.time()}
+    last = state["clock"] = {"left": ROUND_SECS, "t": time.time()}
     fresh = True  # the round's first trip
     todo, field, at, loaded = list(quest), None, None, False  # at: the field the last trip gathered in
     died = False  # the last trip ended with dying: you're on the hive pad already
@@ -1162,15 +1343,7 @@ def play(g, ctl, quest, state):
             ctl.sleep(0.3)
         return None
 
-    def won():
-        """The panel went away: the quest was done (with time left), or the end screen is coming up."""
-        if menu_up(g) or last["left"] - (time.time() - last["t"]) <= 3:
-            state["end"] = claim(g, ctl)
-            if state["end"]:
-                return False
-        if reconnect.disconnected(g):  # its dialog takes the panel away too, and that counted as a round done
-            raise Over("Roblox disconnected")
-        return True
+    won = lambda: round_won(g, ctl, state)
     while time.time() < t_end + 15:
         p = look()
         if p is None:
@@ -1682,12 +1855,13 @@ def run(g, ctl, passes=0):
     first = True
     while True:
         try:
-            if claim(g, ctl, 0.5):  # an old challenge's end screen still waiting
+            if (first or menu_up(g)) and claim(g, ctl, 0.5):  # an old challenge's end screen still waiting
                 ctl.sleep(1)
             keep_amulet(g, ctl)
             running = read_panel(g) if first and not menu_up(g) else None  # a round is on right now: straight into it
             if not running and not menu_up(g):  # between rounds: no clock running
-                state["cogs"] = cogs_owned(g, ctl)
+                if state["drives"]:  # (only the drive shop needs to know: the menu shows them anyway)
+                    state["cogs"] = cogs_owned(g, ctl)
                 if state["drives"] and ctl.cfg("rbc.upgradeMode", "pick") == "pick":  # cogs for your upgrades stay, until the last round
                     state["reserve"] = 0 if state["round"] >= stop_round else int(ctl.cfg("rbc.cogsForUpgrades", 15) or 0)
                 if plan.next_drive(state, state["cogs"] - state["reserve"]):

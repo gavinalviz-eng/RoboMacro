@@ -96,7 +96,12 @@ def play(monkeypatch, tmp_path):
                             control.json.loads(control.json.dumps(control.DEFAULTS)))
         logs = []
         ctl = control.Control(cfg, lambda t, k="info": logs.append((k, t)), lambda t: None)
-        ctl.sleep = clock.sleep
+
+        def nap(s):
+            clock.sleep(s)
+            if ctl.interrupt:  # (as Control.sleep does: this is where the referee breaks in)
+                ctl.interrupt()
+        ctl.sleep = nap
         g = FakeGame(ctl, world, clock)
         monkeypatch.setattr(control, "SETTINGS", tmp_path)
         monkeypatch.setattr(tasks, "TIMERS", tmp_path / "timers.json")
@@ -104,6 +109,7 @@ def play(monkeypatch, tmp_path):
         monkeypatch.setattr(scan, "account_file", lambda: tmp_path / "none.json")
         monkeypatch.setattr(chain, "_file", lambda: tmp_path / "chain.json")
         monkeypatch.setattr(ways, "FILE", tmp_path / "ways.json")
+        monkeypatch.setattr(ways, "DEFAULTS", tmp_path / "none.json")
         looks = iter(world.above)  # what the look from above says, one after the other; then always yes
 
         def look(g, field, reach=12):
@@ -121,7 +127,7 @@ def play(monkeypatch, tmp_path):
         monkeypatch.setattr(chain, "to_cannon", to_cannon)
         for m in (rbc, tasks):
             monkeypatch.setattr(m, "time", clock)
-        W = world
+        W, lock = world, __import__("threading").Lock()
 
         def read_menu(_):
             base = {"round": W.round, "cogs": W.cogs, "reroll": None, "start": None, "screen": W.menu}
@@ -154,6 +160,10 @@ def play(monkeypatch, tmp_path):
                 W.menu, W.panel = None, clock.time()
 
         def panel(img=None):
+            with lock:  # (the referee and the panel reader look from threads of their own)
+                return _panel()
+
+        def _panel():
             if W.panel is None:
                 return False
             gone = clock.time() - W.panel
@@ -221,7 +231,8 @@ def play(monkeypatch, tmp_path):
                 W.items[f"{c} Drive"] = W.items.get(f"{c} Drive", 0) + 1
         g.click_at = click_at
         put = lambda name, fn: monkeypatch.setattr(rbc, name, fn)
-        for name, fn in dict(read_menu=read_menu, menu_up=lambda _: W.menu is not None, _click=click, panel_up=panel,
+        for name, fn in dict(read_menu=read_menu, menu_up=lambda _: W.menu is not None, _click=click, _tap_at=lambda g, c, at: click(g, c, at, 0.2), _frame=lambda _: None,
+                             _changed=lambda g, c, *a: clock.sleep(0.3) or True, panel_up=panel,
                              read_panel=read_panel, open_round=open_round, _rows_now=rows, goals=lambda a: [],
                              _open_inventory=lambda *a: (161, 889), digital_active=lambda _: W.digital,
                              cogs_owned=lambda *a: W.cogs, _shop_item=shop_item, _keep=lambda *a: None,
@@ -576,6 +587,7 @@ def test_a_recording_becomes_a_path():
 
 def test_taught_ways_are_on_the_map_and_reach_other_fields(monkeypatch, tmp_path):
     monkeypatch.setattr(ways, "FILE", tmp_path / "paths" / "ways.json")
+    monkeypatch.setattr(ways, "DEFAULTS", tmp_path / "none.json")
     monkeypatch.setattr(chain, "_file", lambda: tmp_path / "chain.json")
     bear = chain.PLACES[ways.BEAR][:2]
     assert ways.install() == [] and chain.way(bear, "field:Rose", 32, ways.BEAR) is None
@@ -591,6 +603,7 @@ def test_taught_ways_are_on_the_map_and_reach_other_fields(monkeypatch, tmp_path
 @pytest.mark.parametrize("right", [True, False])
 def test_teaching_keeps_only_a_way_that_works(monkeypatch, tmp_path, right):
     monkeypatch.setattr(ways, "FILE", tmp_path / "paths" / "ways.json")
+    monkeypatch.setattr(ways, "DEFAULTS", tmp_path / "none.json")
     monkeypatch.setattr(chain, "_file", lambda: tmp_path / "chain.json")
     monkeypatch.setattr(control, "SETTINGS", tmp_path)
     clock = fakes.Clock()
@@ -619,6 +632,7 @@ def walker(monkeypatch, tmp_path):
     monkeypatch.setattr(control, "SETTINGS", tmp_path)
     monkeypatch.setattr(chain, "_file", lambda: tmp_path / "chain.json")
     monkeypatch.setattr(ways, "FILE", tmp_path / "paths" / "ways.json")
+    monkeypatch.setattr(ways, "DEFAULTS", tmp_path / "none.json")
     monkeypatch.setattr(chain, "look", lambda g, field, reach=12: setattr(g, "walked", 0.0) or True)
     from hivemind import quests
     monkeypatch.setattr(quests, "talk", lambda *a, **k: False)
@@ -851,3 +865,192 @@ def test_a_failed_teaching_says_why_at_the_end(monkeypatch, tmp_path):
     monkeypatch.setattr(ctl, "sleep", lambda s: None)
     ctl._run(control.teach("Rose"), "Teaching a way")
     assert "Run the path test" in said[-1] and "Rose wasn't learned" in said[-1]
+
+
+# ------------------------------------------------------------------ which bee first
+@pytest.mark.parametrize("hive", ["Blue", "Red", "White"])
+def test_every_colour_has_a_whole_order(hive):
+    from hivemind import beerules
+    from robo import bees
+    assert sorted(bees.ORDER[hive]) == sorted(b.removesuffix(" Bee") for b in beerules.BEES)
+    assert bees.ORDER[hive][:2] == ("Digital", "Vicious")
+
+
+def test_the_recommended_orders_differ_by_colour():
+    from robo import bees
+    menu = [bee("Tadpole"), bee("Precise"), bee("Buoyant")]
+    first = lambda hive: rbc.pick_bee(menu, hive=hive, order=bees.order({}, hive))["name"]
+    assert (first("Blue"), first("Red"), first("White")) == ("Tadpole Bee", "Precise Bee", "Precise Bee")
+
+
+def test_your_own_order_wins_and_is_completed():
+    from robo import bees
+    mine = bees.order({"Red": ["Buoyant", "Basic", "Nonsense", "Basic"]}, "Red")
+    assert mine[:3] == ["Buoyant", "Basic", "Digital"] and len(mine) == 46
+    weak, strong = bee("Buoyant"), dict(bee("Basic", True), level=25)
+    assert rbc.pick_bee([strong, weak], order=mine)["name"] == "Buoyant Bee"  # stars and levels don't beat the order
+    two = [bee("Basic"), bee("Basic", True)]
+    assert rbc.pick_bee(two, order=mine)["gifted"]  # but decide between two of the same
+    assert bees.order({"Red": ["Buoyant"]}, "Blue")[0] == "Digital"  # each colour has its own
+
+
+def test_a_finished_combo_beats_the_order_but_not_its_top():
+    from robo import bees
+    have, order = ["Frosty Bee", "Ninja Bee"], bees.order({}, "Blue")
+    menu = [bee("Vicious"), bee("Bumble")]
+    assert rbc.pick_bee(menu, have, combos=True, order=order)["name"] == "Bumble Bee"
+    assert rbc.pick_bee(menu, have, combos=False, order=order)["name"] == "Vicious Bee"
+    assert rbc.pick_bee(menu + [bee("Digital")], have, combos=True, order=order)["name"] == "Digital Bee"
+
+
+@pytest.mark.parametrize("own", [False, True])
+def test_the_order_reaches_the_challenge(play, own):
+    W = World({}, digital_offered=1)
+    play(W, stopRound=1, hiveCombos=False, beeOrder={"Blue": ["Basic"]} if own else {})
+    assert W.digital is not own
+
+
+# ------------------------------------------------------------------ the referee
+class Ref:
+    def __init__(self, monkeypatch):
+        self.clock, self.panel, self.menu, self.words = fakes.Clock(), True, False, []
+        monkeypatch.setattr(rbc, "time", self.clock)
+        monkeypatch.setattr(rbc, "panel_up", lambda img: self.panel)
+        monkeypatch.setattr(rbc, "menu_up", lambda g: self.menu)
+        monkeypatch.setattr(rbc, "_panel_box", lambda g: (0, 0, 1, 1))
+        monkeypatch.setattr(rbc, "_menu_box", lambda g: (0, 0, 1, 1))
+        monkeypatch.setattr(rbc, "_lines", lambda img: self.words)
+        monkeypatch.setattr(rbc, "parse_end", lambda lines: lines or None)
+        self.g = types.SimpleNamespace(shot=lambda *a: None, resetting=False)
+        self.ctl = types.SimpleNamespace(interrupt=None)
+        self.r = rbc.Referee(self.g, self.ctl, {"round": 1})
+        monkeypatch.setattr(self.r, "_watch", lambda: None)
+
+    def look(self, n=1):
+        for _ in range(n):
+            self.r.poll()
+            self.clock.sleep(0.1)
+
+
+def test_the_referee_sees_a_beaten_round_within_half_a_second(monkeypatch):
+    R = Ref(monkeypatch)
+    R.look(5)
+    R.panel, t0 = False, R.clock.t
+    while not R.r.verdict:
+        R.look()
+    assert R.r.verdict == "beaten" and R.clock.t - t0 < 0.6
+    with pytest.raises(rbc.RoundOver):
+        R.r.check()
+
+
+def test_the_referee_ignores_a_flash_and_a_panel_not_shown_yet(monkeypatch):
+    R = Ref(monkeypatch)
+    R.panel = False
+    R.look(30)  # the round's panel isn't there yet
+    assert R.r.verdict is None
+    R.panel = True
+    R.look()
+    R.panel = False
+    R.look(2)
+    R.panel = True
+    R.look(5)
+    assert R.r.verdict is None
+    R.panel = False
+    R.look(6)
+    R.panel = True  # back at the last look before it breaks off
+    R.r.check()
+    assert R.r.verdict is None
+
+
+def test_the_referee_sees_the_end_screen_and_waits_for_a_respawn(monkeypatch):
+    R = Ref(monkeypatch)
+    R.look()
+    R.menu, R.words = True, ["Time's up!"]
+    R.look()
+    assert R.r.verdict == "failed"
+    R.g.resetting = True
+    R.r.check()  # (nothing: you'd be left in the middle of a respawn)
+    R.g.resetting = False
+    with pytest.raises(rbc.RoundOver):
+        R.r.check()
+    R.r.check()  # (once a second only, so that letting go of keys isn't broken off too)
+
+
+# ------------------------------------------------------------------ quick menus
+class Menus:
+    def __init__(self, monkeypatch, takes, after=0.1):
+        """takes = which click works; after = seconds until the next menu shows."""
+        self.clock, self.clicks, self.at = fakes.Clock(), [], None
+        monkeypatch.setattr(rbc, "time", self.clock)
+
+        def click(slow):
+            self.clicks.append(slow)
+            if len(self.clicks) == takes:
+                self.at = self.clock.t + after
+        menu = lambda n: {"screen": "bee", "round": 1, "cogs": 5, "bees": [{"name": f"B{n}{i}", "level": 1, "gifted": False, "at": (i, i)} for i in range(3)]}
+        self.old, self.new = menu(1), menu(2)
+        put = lambda k, f: monkeypatch.setattr(rbc, k, f)
+        put("_tap_at", lambda g, c, at: click(False))
+        put("_click", lambda g, c, at, wait=0.6: (click(True), self.clock.sleep(wait)))
+        put("_frame", lambda g: None)
+        put("_changed", lambda g, c, *a: self.clock.sleep(0.1) or True)
+        put("menu_up", lambda g: True)
+        put("read_menu", lambda g: self.new if self.at and self.clock.t >= self.at else self.old)
+        self.ctl = types.SimpleNamespace(sleep=self.clock.sleep, log=lambda *a: None)
+        self.t0 = self.clock.t
+
+    def choose(self):
+        return rbc._choose(None, self.ctl, (1, 1), self.old)
+
+
+def test_a_choice_goes_on_as_soon_as_the_next_menu_is_there(monkeypatch):
+    M = Menus(monkeypatch, 1)
+    assert M.choose() is M.new and M.clicks == [False] and M.clock.t - M.t0 < 0.5
+
+
+def test_a_missed_click_is_made_again(monkeypatch):
+    M = Menus(monkeypatch, 2)
+    assert M.choose() is M.new and M.clicks == [False, True]
+
+
+def test_a_slow_menu_gets_no_second_click(monkeypatch):
+    M = Menus(monkeypatch, 1, after=1.5)
+    assert M.choose() is M.new and M.clicks == [False]
+
+
+# ------------------------------------------------------------------ the ways that come with it
+def test_the_six_ways_that_come_with_it_start_at_robo_bear_and_end_in_their_field(walker, monkeypatch):
+    g, ctl, _ = walker
+    monkeypatch.setattr(ways, "DEFAULTS", __import__("pathlib").Path(ways.__file__).with_name("default_ways.json"))
+    try:
+        assert set(ways.install()) == {"Rose", "Pine Tree", "Cactus", "Pumpkin", "Strawberry", "Spider"}
+        for f, w in ways.known().items():
+            assert chain.in_field(tuple(w["down"])) == f
+            chain.arrive(g, ways.BEAR)
+            g.yaw, g.patience = 2, 999
+            assert chain.go(g, f"field:{f}", game.TO_FIELD[f]), f
+        ways.save({"Rose": {"path": "down s\ngo 9\nup s", "secs": 9, "down": [-320, 119]}})
+        assert ways.known()["Rose"]["secs"] == 9 and len(ways.known()) == 6  # yours goes before the one that came with it
+        ways.forget("Rose")
+        ways.forget("Cactus")
+        assert set(ways.known()) == {"Pine Tree", "Pumpkin", "Strawberry", "Spider"}
+    finally:
+        monkeypatch.setattr(ways, "DEFAULTS", ways.FILE.with_name("none"))
+        ways.save({})
+        ways.install()
+
+
+@pytest.mark.parametrize("path, known", [("down s\ngo 40\nup s", True), ("down s\njump 0.1\ngo 40\nup s", False)])
+def test_a_round_that_ends_on_the_way_keeps_the_place_only_on_foot(walker, path, known):
+    g, ctl, clock = walker
+    chain.arrive(g, ways.BEAR)
+    g.yaw, t0 = 2, clock.t
+
+    def nap(s):
+        clock.sleep(s)
+        if clock.t - t0 > 1:
+            raise rbc.RoundOver("beaten")
+    ctl.sleep = nap
+    with pytest.raises(rbc.RoundOver):
+        g.run_path(path)
+    assert bool(g.at) is known and not win.held

@@ -26,6 +26,7 @@ MAX_SIDE = 960  # Paddle's own limit for finding text; bigger costs ~0.7 s per l
 THREADS = 2  # CPU threads per model, not spin-waiting: on a CPU busy with Roblox that was the steadiest (2026-12-11)
 _lock = threading.Lock()
 _s = {}
+_known = {}  # pictures of lines already read -> what the reader said (a menu mostly stays the same between clicks)
 
 
 def load():
@@ -145,9 +146,15 @@ def read(img, scale=1.0, words=False, with_conf=False, own=False):
     res = []
     for a, b, c, d in crops:  # one line at a time, 48 px tall (a padded batch cost 2-3x on mixed widths)
         cw = max(8, math.ceil(48 * (c - a) / (d - b)))
+        crop = img[b:d, a:c]
+        key = own, crop.shape, crop.tobytes()
         with _lock:
-            p = rec.run(None, {"x": _norm(np.asarray(Image.fromarray(img[b:d, a:c]).resize((cw, 48),
-                                                                                              Image.BILINEAR)))})[0][0]
+            p = _known.get(key)
+            if p is None:
+                p = rec.run(None, {"x": _norm(np.asarray(Image.fromarray(crop).resize((cw, 48), Image.BILINEAR)))})[0][0]
+                if len(_known) >= 300:
+                    _known.pop(next(iter(_known)))
+                _known[key] = p
         step = cw / len(p)  # T x classes
         idx, conf = p.argmax(1), p.max(1)
         keep = [t for t in range(len(idx)) if idx[t] and (t == 0 or idx[t] != idx[t - 1])]  # CTC: drop repeats, blanks

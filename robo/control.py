@@ -15,7 +15,7 @@ DEFAULTS = {
                  "moveMethod": "Cannon", "glideStraights": True, "sprinkler": "Supreme", "sprinklerKey": 1,
                  "amuletKeepOld": True, "privateServer": "", "autoReconnect": True, "publicFallback": True,
                  "joinMethod": "Deeplink"},
-    "rbc": {"passes": 1, "endAtRound": True, "stopRound": 9, "gooQuests": True, "hiveCombos": True,
+    "rbc": {"passes": 1, "endAtRound": True, "stopRound": 9, "gooQuests": True, "hiveCombos": True, "beeOrder": {},  # {hive colour: your order}, else robo/bees.py
             "upgradeMode": "pick", "upgrades": ["Multithread", "Credit", "Botnet", "Stack Overflow", "Optimize"],
             "cogsForUpgrades": 15,
             "buyDrives": True, "drives": {"White": {"on": True, "max": 0}, "Red": {"on": True, "max": 0},
@@ -51,6 +51,7 @@ def save(cfg):
 class Control:
     def __init__(self, cfg, on_log=print, on_status=print, on_where=lambda t: None):
         self.data, self.on_log, self.on_status, self.where = cfg, on_log, on_status, on_where
+        self.interrupt = None  # the round's referee: breaks off what is going on once the round is over
         self.big = lambda text: None  # the note on top of the game; "" takes it away
         self.stop_ev, self.run_ev = threading.Event(), threading.Event()
         self.run_ev.set()
@@ -82,6 +83,8 @@ class Control:
         while True:
             if self.stop_ev.is_set():
                 raise Stop()
+            if self.interrupt:
+                self.interrupt()
             if not self.run_ev.is_set():  # paused: let go of the keys, press them again afterwards
                 was, t = win.release_all(), time.time()
                 self.run_ev.wait()
