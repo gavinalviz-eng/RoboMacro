@@ -35,12 +35,14 @@ Then it goes back to Robo Bear for the next round, or ends the challenge at the 
 
 The macro resets only when it has to. It walks from field to field, and back to the red cannon and Robo Bear after a round, using a map of the game. It still resets when:
 
-- it leaves Robo Bear for a field you haven't taught it a way to (see below),
+- it leaves Robo Bear for a field it has no way to yet (see below),
 - it isn't sure where it is, or a path missed,
 - a drive is due and one was already used since the last reset (the game needs a reset in between),
 - the way on foot would take much longer, or the round is running out of time.
 
-**Teach it a way from Robo Bear:** open **Travel**, pick a field and click **Teach it**. The macro goes to Robo Bear, then it's your turn: go to the field with W A S D and Space, turn the camera only with the `,` and `.` keys, and stand still in the middle for 4 seconds. It checks the field, walks the way once by itself, and keeps it only if that worked.
+**Let it find the quickest ways:** open **Travel** and click **Find ways to all fields**. From Robo Bear it tries flying and walking to each field, the quickest option first. It checks from above that it landed in the right field, times it, and keeps the quickest way that works twice. It can also go through a nearer field when that's quicker. This can take a few hours and uses no Robo Pass. You can stop it, and it goes on from there next time. Do it on a private server without speed buffs.
+
+**Or show it a way yourself:** open **Travel**, pick a field and click **Teach it**. The macro goes to Robo Bear, then it's your turn: go to the field with W A S D and Space, turn the camera only with the `,` and `.` keys, and stand still in the middle for 4 seconds. It checks the field, walks the way once by itself, and keeps it only if that worked.
 
 **Position check:** when it lands in a field it looks at the ground from above and matches it with the map. While it gathers it keeps watching for your sprinkler and for the quest going up. With no sign of either for 14 seconds it looks from above again, and goes back if it's in the wrong place. The line under the buttons shows what it sees.
 

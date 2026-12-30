@@ -29,7 +29,7 @@ def install():
     from hivemind import chain
     ways = load()
     chain.LINKS[:] = [x for x in chain.LINKS if x["a"] != BEAR] + [
-        {"a": BEAR, "b": f"field:{f}", "path": w["path"], "yaw": chain.PLACES[BEAR][2], "glide": False, "secs": w["secs"],
+        {"a": BEAR, "b": f"field:{f}", "path": w["path"], "yaw": chain.PLACES[BEAR][2], "glide": w.get("hops", False), "secs": w["secs"],
          "down": w["down"]} for f, w in ways.items() if f in chain.COLOURS]
     chain._graph.cache_clear()
     return list(ways)
@@ -138,3 +138,172 @@ def teach(g, ctl, field, pressed=None, camera=None):
         forget(field)
     ctl.log(f"I didn't end up in {field} when I walked it myself, so I didn't keep it. Try a simpler way", "err")
     return False
+
+
+# ---------------------------------------------------------------- finding the quickest way by itself
+TRIED = FILE.with_name("tried from robo bear.json")
+FLIGHT = 1.28  # a glider covers this many times what walking does (the engine measured it)
+WORST = 40  # seconds longer than the usual way with a reset: not worth trying
+
+
+def options(field, v, hops=True):
+    """[(about how many seconds, name, path)] the quickest first: along the slant and then straight or the other way round,
+    flown in one go (opened from a jump; two lengths, because how far a glider carries depends on how high you start) or
+    walked with glider hops; then the same after a few steps to a side, for something standing in the way."""
+    from hivemind import chain
+    (x, z, yaw), goal = chain.PLACES[BEAR], chain.PLACES[f"field:{field}"][:2]
+    out = []
+    for side in ("", "a", "d", "w", "s"):
+        step = 8 if side else 0
+        r, d = chain.seen_at(goal, (x, z), yaw)
+        r += {"a": step, "d": -step}.get(side, 0)
+        d += {"w": step, "s": -step}.get(side, 0)
+        kr, kd, both = "d" if r > 0 else "a", "s" if d > 0 else "w", min(abs(r), abs(d))
+        slant = (both * 1.414, kd + kr)
+        straight = (max(abs(r), abs(d)) - both, kr if abs(r) > abs(d) else kd)
+        for order, legs in (("slant first", (slant, straight)), ("straight first", (straight, slant))):
+            legs = [(n, k) for n, k in legs if n >= 1.5]
+            if order == "straight first" and (len(legs) < 2 or side):
+                continue
+            first = f"w {step} {side}\n" if side else ""
+            far = sum(n for n, _ in legs)
+            name = f"{order}{', ' + side + ' side' if side else ''}"
+            walk = first + "\n".join(f"w {n:.1f} {' '.join(k)}" for n, k in legs)
+            out.append((bool(side), chain.path_secs(walk, v, 1, hops), f"on foot, {name}", walk))
+            for much in ((1.0,) if side else (1.0, 1.28)) if hops else ():
+                fly = [f"down {' '.join(legs[0][1])}", "jump 0.08", "wait 0.42", "jump 0.08"]
+                for i, (n, k) in enumerate(legs):
+                    if i:
+                        old, new = set(legs[i - 1][1]), set(k)
+                        fly += [f"down {q}" for q in sorted(new - old)] + [f"up {q}" for q in sorted(old - new)]
+                    fly.append(f"go {n * much / FLIGHT:.1f}")
+                fly += [f"up {' '.join(legs[-1][1])}", "wait 1.2"]
+                secs = step * 4 / v + far * much / FLIGHT * 4 / v + 1.8
+                out.append((bool(side), secs, f"flying{' far' if much > 1 else ''}, {name}", first + "\n".join(fly)))
+    return [x[1:] for x in sorted(out)]
+
+
+def quickest(g, field):
+    """Seconds of the quickest way known from Robo Bear, straight or by way of other fields. None: no way."""
+    from hivemind import chain
+    w = chain.way(chain.PLACES[BEAR][:2], f"field:{field}", g.speed(), BEAR, chain.flies(g))
+    return w and w[0]
+
+
+def _tries():
+    try:
+        return json.loads(TRIED.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def attempt(g, ctl, field, path):
+    """Take a path from Robo Bear and look where it ended: {"path", "secs", "down", "hops"}, or None when that isn't `field`."""
+    from hivemind import chain, rbc
+    from hivemind.game import PathFailed
+    if not rbc.go_robo(g, ctl):
+        raise PathFailed("couldn't get to Robo Bear")
+    chain.turn(g, chain.PLACES[BEAR][2])
+    ctl.status(f"Trying a way to {field}")
+    t0 = time.time()
+    try:
+        g.run_path(path)
+        secs = time.time() - t0
+        chain.arrive(g, f"field:{field}")
+        if chain.look(g, field, reach=20):
+            return {"path": path, "secs": round(secs, 1), "down": [round(x, 1) for x in g.at], "hops": True}
+    except PathFailed as e:
+        ctl.log(f"{field}: {e}", "info")
+    chain.lost(g)
+    return None
+
+
+def keep(g, ctl, field, new):
+    """Take the new way once more, as in a challenge. Kept when it works again, else the old one comes back."""
+    from hivemind import chain, rbc
+    ways = load()
+    old, link = ways.get(field), f"{BEAR}>field:{field}"
+    save({**ways, field: new})
+    install()
+    chain.forgive(link)
+    ok = False
+    try:
+        if rbc.go_robo(g, ctl):
+            chain.turn(g, chain.PLACES[BEAR][2])
+            g.patience = 999
+            ok = bool(chain.go(g, f"field:{field}"))
+    finally:  # (stopped in the middle: not proven, so not kept)
+        g.patience = 0
+        if not ok:
+            ways = load()
+            ways.pop(field, None)
+            save({**ways, field: old} if old else ways)
+            install()
+            chain.forgive(link)
+    return ok
+
+
+def learn(g, ctl, fields):
+    """Find the quickest way from Robo Bear to each of these fields: try them, the quickest first, until nothing quicker is
+    left. What was tried is remembered, so it can be stopped and goes on there next time."""
+    from hivemind import chain, rbc
+    from hivemind.game import TO_FIELD
+    install()
+    if not rbc.go_robo(g, ctl, fresh=True):  # (a reset first: with a full backpack no straight way is taken)
+        ctl.log("I can't get to Robo Bear, so I can't learn. Run the path test first", "err")
+        return False
+    v = g.speed()
+    bear = chain.PLACES[BEAR]
+    fields = sorted((f for f in fields if f in chain.COLOURS),
+                    key=lambda f: chain._length(bear[:2], chain.PLACES[f"field:{f}"][:2]))  # near ones help far ones
+    tried = _tries()
+    if all(tried.get(f, {}).get("done") for f in fields):  # all done before: from the start again
+        tried = {k: x for k, x in tried.items() if k not in fields}
+    fails = 0
+    for i, f in enumerate(fields):
+        mine = tried.setdefault(f, {"names": []})
+        usual = chain.RESET + chain.path_secs(TO_FIELD[f], v, g.route_slot(), g.glides())
+        for secs, name, path in options(f, v, g.glides()):
+            best = quickest(g, f)
+            if name in mine["names"] or mine.get("done") or secs > usual + WORST:
+                continue
+            if best is not None and secs > best - 1 or name.endswith("side") and best is not None:
+                continue  # nothing to win (steps to a side are only for a field without any way yet)
+            ctl.where(f"Learning {f} ({i + 1} of {len(fields)}): {name}, about {secs:.0f} s")
+            try:
+                new = attempt(g, ctl, f, path)
+                fails = 0
+            except Exception as e:
+                if type(e).__name__ != "PathFailed":
+                    raise
+                fails += 1
+                if fails >= 3:
+                    ctl.log("I can't get to Robo Bear, so I stopped learning. Run the path test first", "err")
+                    return False
+                continue
+            if new:
+                total = new["secs"] + chain._length(new["down"], chain.PLACES[f"field:{f}"][:2]) * 4 / v
+                if best is not None and total > best - 1:
+                    ctl.log(f"{f}: {name} works but isn't quicker ({total:.0f} s)", "info")
+                elif keep(g, ctl, f, new):
+                    ctl.log(f"{f}: {name} works, about {total:.0f} s", "ok")
+                else:
+                    ctl.log(f"{f}: {name} worked only once, so I didn't keep it", "info")
+            else:
+                ctl.log(f"{f}: {name} doesn't get there", "info")
+            mine["names"].append(name)
+            _save_tries(tried)
+        mine["done"] = True
+        _save_tries(tried)
+        best = quickest(g, f)
+        ctl.log(f"{f}: quickest way takes about {best:.0f} s" if best is not None else
+                f"{f}: none of my ways got there. Show me one with Teach it", "ok" if best is not None else "warn")
+    left = [f for f in fields if quickest(g, f) is None]
+    ctl.log(f"Learning is done: {len(fields) - len(left)} of {len(fields)} fields have a way from Robo Bear"
+            + (f". Still a reset for {', '.join(left)}" if left else ""), "ok")
+    return not left
+
+
+def _save_tries(tried):
+    TRIED.parent.mkdir(parents=True, exist_ok=True)
+    TRIED.write_text(json.dumps(tried, indent=1), encoding="utf-8")

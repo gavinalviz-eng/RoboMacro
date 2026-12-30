@@ -300,11 +300,17 @@ class App:
         self.head(f, "Getting around")
         self.check(f, "Go straight from place to place instead of resetting", "paths.noReset")
         self.check(f, "Check the position all the time (sprinkler, quest progress, and a look from above)", "paths.check")
-        ttk.Label(f, text="It then resets only when it has to: there is no known way on foot (like from Robo Bear until you teach it one), it "
+        ttk.Label(f, text="It then resets only when it has to: there is no known way on foot (like from Robo Bear until it learned one), it "
                   "isn't sure where it is, a second drive of the same colour is due, or the round is running out of time.", style="Dim.TLabel", wraplength=780,
                   justify="left").pack(anchor="w", pady=(2, 14))
-        self.head(f, "Teach it a way from Robo Bear to a field", "Until you teach it one, it resets to leave Robo Bear. Pick a field "
-                  "and click Teach it. The macro goes to Robo Bear, then it's your turn: go to the field with W A S D and Space, "
+        self.head(f, "Let it find the quickest ways by itself", "From Robo Bear it tries flying and walking to each field, checks from "
+                  "above that it got there, times it, and keeps the quickest way that works twice. This can take a "
+                  "few hours, and uses no Robo Pass. You can stop it: next time it goes on where it was.")
+        row = ttk.Frame(f, style="Card.TFrame")
+        row.pack(fill="x", pady=(0, 14))
+        ttk.Button(row, text="Find ways to all fields", command=lambda: self.learn(FIELDS)).pack(side="left")
+        ttk.Button(row, text="Only to the field below", command=lambda: self.learn((self.teach_field.get(),))).pack(side="left", padx=8)
+        self.head(f, "Or show it a way yourself", "Pick a field and click Teach it. The macro goes to Robo Bear, then it's your turn: go to the field with W A S D and Space, "
                   "turn the camera only with the , and . keys, and stand still in the middle. It checks the field, then "
                   "walks it once by itself. Teach it without speed buffs.")
         row = ttk.Frame(f, style="Card.TFrame")
@@ -319,7 +325,11 @@ class App:
 
     # ---------------------------------------------------------------- doing things
     def show_taught(self):
-        self.taught.set("Taught so far: " + (", ".join(sorted(ways.load())) or "none"))
+        self.taught.set("Known from Robo Bear: " + (", ".join(f"{k} ({w['secs']:.0f} s)" for k, w in sorted(ways.load().items())) or "none yet"))
+
+    def learn(self, fields):
+        if not self.ctl.go(control.learn(fields), "Finding the quickest ways"):
+            self.status.set("Already running")
 
     def teach(self):
         if not self.ctl.go(control.teach(self.teach_field.get()), "Teaching a way"):

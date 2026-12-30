@@ -191,6 +191,14 @@ def challenge(g, ctl):
             return r
 
 
+def learn(fields):
+    """The job behind "Find the quickest ways": try ways from Robo Bear to these fields and keep the quickest."""
+    def job(g, ctl):
+        from robo import ways
+        ways.learn(g, ctl, fields)
+    return job
+
+
 def teach(field):
     """The job behind "Teach it": record your way from Robo Bear to this field."""
     def job(g, ctl):

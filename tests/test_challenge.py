@@ -714,3 +714,105 @@ def rbc_combos():
 def test_the_combo_switch_reaches_the_challenge(play, on):
     r = play(World({}), stopRound=3, hiveCombos=on)
     assert ("hive combo" in text(r)) is on, text(r)
+
+
+# ------------------------------------------------------------------ finding the quickest ways by itself
+@pytest.fixture
+def learner(walker, monkeypatch, tmp_path):
+    """The real walking code; `works(field, path, nth time)` says whether that path ends in the field."""
+    g, ctl, clock = walker
+    monkeypatch.setattr(ways, "TRIED", tmp_path / "paths" / "tried.json")
+    monkeypatch.setattr(ways, "time", clock)
+    g.glides, L = lambda: True, types.SimpleNamespace(runs=[], works=lambda field, path, n: True, g=g, ctl=ctl, logs=[])
+    ctl.log = lambda t, kind="": L.logs.append(t)
+
+    def go_robo(g, ctl, tries=5, fresh=False):
+        chain.arrive(g, ways.BEAR)
+        g.yaw, L.last = 2, None
+        return True
+    real = game.Game.run_path
+
+    def run_path(path, glide=True):
+        L.last = path
+        L.runs.append(path)
+        real(g, path, glide)
+
+    def look(g, field, reach=12):
+        ok = L.last is None or L.works(field, L.last, L.runs.count(L.last))
+        g.walked, g.at = 0.0, g.at if ok else None
+        return ok
+    monkeypatch.setattr(rbc, "go_robo", go_robo)
+    monkeypatch.setattr(chain, "look", look)
+    g.run_path = run_path
+    yield L
+    ways.save({})
+    ways.install()
+
+
+@pytest.mark.parametrize("field", list(chain.COLOURS))
+def test_every_option_ends_in_the_field(field):
+    (x, z, yaw), goal = chain.PLACES[ways.BEAR], chain.PLACES[f"field:{field}"][:2]
+    opts = ways.options(field, 32)
+    assert len(opts) >= 9 and len({n for _, n, _ in opts}) == len(opts)
+    unit = {}
+    for dx, dz in ((4, 0), (-4, 0), (0, 4), (0, -4)):  # which key goes which way with this camera
+        r, d = chain.seen_at((x + dx, z + dz), (x, z), yaw)
+        unit["d" if r > 0.5 else "a" if r < -0.5 else "s" if d > 0.5 else "w"] = (dx, dz)
+    for _, name, path in opts:
+        at, held = [x, z], []
+        for line in path.splitlines():
+            op, *a = line.split()
+            keys, n = (a[1:], float(a[0])) if op == "w" else (held, 0)
+            if op == "down":
+                held += a
+            elif op == "up":
+                held = [k for k in held if k not in a]
+            elif op == "go":
+                n = float(a[0]) * ways.FLIGHT / (1.28 if "far" in name else 1)
+            for k in keys if n else ():
+                at = [p + q * n / (1.414 if len(keys) == 2 else 1) for p, q in zip(at, unit[k])]
+        assert not held and max(abs(p - q) for p, q in zip(at, goal)) < 8, (field, name, at, goal)
+
+
+def test_it_keeps_the_quickest_way_that_works(learner):
+    L = learner
+    opts = ways.options("Rose", 32)
+    L.works = lambda f, path, n: path != opts[0][2]
+    assert ways.learn(L.g, L.ctl, ["Rose"])
+    assert ways.load()["Rose"]["path"] == opts[1][2]  # the first doesn't get there, the next one does: nothing quicker left
+    assert L.runs.count(opts[1][2]) == 2  # once to find out, once more to be sure
+
+
+def test_a_way_that_works_only_once_is_not_kept(learner):
+    L = learner
+    opts = ways.options("Rose", 32)
+    L.works = lambda f, path, n: path == opts[2][2] or n < 2
+    assert ways.learn(L.g, L.ctl, ["Rose"]) and ways.load()["Rose"]["path"] == opts[2][2], L.logs
+
+
+def test_far_fields_are_reached_through_near_ones(learner):
+    L = learner
+    near = {p for _, _, p in ways.options("Rose", 32)}
+    L.works = lambda f, path, n: path in near
+    ways.learn(L.g, L.ctl, ["Pumpkin", "Rose"])
+    assert "Rose" in ways.load() and ways.quickest(L.g, "Pumpkin"), L.logs  # Rose first, being nearer
+
+
+def test_learning_goes_on_where_it_was_stopped_and_says_what_is_left(learner, monkeypatch):
+    L = learner
+
+    class Stop(Exception):
+        pass
+
+    def works(f, path, n):
+        if len(L.runs) == 3:
+            raise Stop
+        return False
+    L.works = works
+    with pytest.raises(Stop):
+        ways.learn(L.g, L.ctl, ["Rose"])
+    done = set(L.runs[:2])
+    L.runs.clear()
+    L.works = lambda *a: False
+    assert not ways.learn(L.g, L.ctl, ["Rose"]) and not done & set(L.runs)
+    assert "Still a reset for Rose" in L.logs[-1] and not ways.load()
