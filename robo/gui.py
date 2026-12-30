@@ -1,0 +1,348 @@
+"""Robo Macro's window."""
+import os
+import queue
+import sys
+import tkinter as tk
+from tkinter import messagebox, ttk
+
+from . import control, plan
+
+BG, CARD, FG, DIM, ACC, FIELD = "#15181d", "#1e2229", "#e8eaed", "#9aa3ad", "#4dd650", "#2a2f38"
+KIND = {"ok": "#6fe073", "warn": "#ffc65c", "err": "#ff7b72", "info": "#c5cbd3"}
+
+
+class App:
+    def __init__(self, root):
+        self.root, self.q = root, queue.Queue()
+        self.cfg = control.load()
+        self.ctl = control.Control(self.cfg, lambda t, k="info": self.q.put(("log", t, k)),
+                                   lambda t: self.q.put(("status", t, "")))
+        root.title("Robo Macro")
+        root.configure(bg=BG)
+        root.geometry("860x680")
+        root.minsize(860, 640)
+        self._style()
+        self.status = tk.StringVar(value="Ready")
+        self._loading = False
+        self._vars = []
+
+        bar = ttk.Frame(root, padding=(14, 12))
+        bar.pack(fill="x")
+        self.keys = self.cfg["hotkeys"]
+        ttk.Button(bar, text=f"Start ({self.keys['start']})", style="Go.TButton", command=self.start).pack(side="left")
+        ttk.Button(bar, text=f"Pause ({self.keys['pause']})", command=self.ctl.pause).pack(side="left", padx=8)
+        ttk.Button(bar, text=f"Stop ({self.keys['stop']})", command=self.ctl.stop).pack(side="left")
+        ttk.Label(bar, textvariable=self.status, style="Status.TLabel", wraplength=360).pack(side="left", padx=16)
+
+        tabs = ttk.Notebook(root)
+        tabs.pack(fill="both", expand=True, padx=14, pady=(0, 14))
+        for name, build in (("Challenge", self.t_run), ("Upgrades", self.t_upgrades), ("Materials", self.t_materials),
+                            ("Buy drives", self.t_drives), ("Setup and path test", self.t_setup)):
+            f = ttk.Frame(tabs, padding=16, style="Card.TFrame")
+            tabs.add(f, text=name)
+            build(f)
+        self.hotkeys()
+        root.after(100, self.pump)
+        root.protocol("WM_DELETE_WINDOW", self.close)
+
+    # ---------------------------------------------------------------- looks and helpers
+    def _style(self):
+        s = ttk.Style(self.root)
+        s.theme_use("clam")
+        font = ("Segoe UI", 10)
+        s.configure(".", background=BG, foreground=FG, font=font, fieldbackground=FIELD, bordercolor="#343a45",
+                    lightcolor=CARD, darkcolor=CARD, troughcolor=CARD, arrowcolor=FG, insertcolor=FG)
+        s.configure("Card.TFrame", background=CARD)
+        for w in ("TLabel", "TCheckbutton", "TRadiobutton"):
+            s.configure(f"Card.{w}", background=CARD)
+            s.map(f"Card.{w}", background=[("active", CARD)], foreground=[("disabled", DIM)])
+        for w in ("TCheckbutton", "TRadiobutton"):
+            s.configure(f"Card.{w}", indicatorbackground=FIELD, indicatorforeground=ACC, indicatorsize=13)
+            s.map(f"Card.{w}", indicatorbackground=[("selected", FIELD)], indicatorforeground=[("selected", ACC)])
+        s.configure("Dim.TLabel", background=CARD, foreground=DIM)
+        s.configure("Head.TLabel", background=CARD, font=("Segoe UI Semibold", 12))
+        s.configure("Status.TLabel", foreground=DIM)
+        s.configure("TButton", background=FIELD, padding=(12, 6), borderwidth=0)
+        s.map("TButton", background=[("active", "#363d49")])
+        s.configure("Go.TButton", background=ACC, foreground="#0c150c", font=("Segoe UI Semibold", 10))
+        s.map("Go.TButton", background=[("active", "#6fe073")])
+        s.configure("TNotebook", background=BG, borderwidth=0)
+        s.configure("TNotebook.Tab", background=BG, foreground=DIM, padding=(12, 7), borderwidth=0)
+        s.map("TNotebook.Tab", background=[("selected", CARD)], foreground=[("selected", FG)])
+        s.map("TCombobox", fieldbackground=[("readonly", FIELD)], foreground=[("readonly", FG)])
+        s.configure("Vertical.TScrollbar", background=FIELD, bordercolor=CARD, relief="flat")
+        s.map("Vertical.TScrollbar", background=[("disabled", CARD), ("active", "#363d49")])
+        s.map("TNotebook.Tab", bordercolor=[("selected", "#343a45")], lightcolor=[("selected", CARD)])
+        s.configure("Treeview", background=FIELD, fieldbackground=FIELD, rowheight=26, borderwidth=0)
+        s.configure("Treeview.Heading", background=CARD, foreground=DIM, borderwidth=0)
+        s.map("Treeview", background=[("selected", "#3b5a3d")])
+        for opt, v in (("background", FIELD), ("foreground", FG), ("selectBackground", "#3b5a3d"), ("font", font)):
+            self.root.option_add(f"*TCombobox*Listbox.{opt}", v)
+
+    def head(self, f, text, note=None):
+        ttk.Label(f, text=text, style="Head.TLabel").pack(anchor="w")
+        if note:
+            ttk.Label(f, text=note, style="Dim.TLabel", wraplength=780, justify="left").pack(anchor="w", pady=(2, 10))
+
+    def bind(self, var, path, cast=lambda v: v):
+        """Keep a widget's variable and a setting the same; saved on every valid change."""
+        d = self.cfg
+        *way, last = path.split(".")
+        for p in way:
+            d = d[p]
+        var.set(d[last])
+
+        def changed(*_):
+            try:
+                d[last] = cast(var.get())
+            except (ValueError, tk.TclError):
+                return  # half typed
+            control.save(self.cfg)
+        var.trace_add("write", changed)
+        self._vars.append(var)
+        return var
+
+    def number(self, f, label, path, lo, hi, step=1, cast=int, note=""):
+        row = ttk.Frame(f, style="Card.TFrame")
+        row.pack(fill="x", pady=3)
+        ttk.Label(row, text=label, style="Card.TLabel", width=34).pack(side="left")
+        v = self.bind(tk.StringVar(), path, lambda t: min(hi, max(lo, cast(t))))
+        ttk.Spinbox(row, from_=lo, to=hi, increment=step, textvariable=v, width=8).pack(side="left")
+        if note:
+            ttk.Label(row, text=note, style="Dim.TLabel", wraplength=310, justify="left").pack(side="left", padx=10)
+
+    def check(self, f, label, path):
+        ttk.Checkbutton(f, text=label, style="Card.TCheckbutton", variable=self.bind(tk.BooleanVar(), path)
+                        ).pack(anchor="w", pady=3)
+
+    def choice(self, f, label, path, values):
+        row = ttk.Frame(f, style="Card.TFrame")
+        row.pack(fill="x", pady=3)
+        ttk.Label(row, text=label, style="Card.TLabel", width=34).pack(side="left")
+        ttk.Combobox(row, values=values, state="readonly", width=16, textvariable=self.bind(tk.StringVar(), path)
+                     ).pack(side="left")
+
+    # ---------------------------------------------------------------- tabs
+    def t_run(self, f):
+        self.head(f, "Robo Bear Challenge")
+        self.number(f, "Robo Passes it may use", "rbc.passes", 0, 50, note="0 = only finish a challenge that is already open")
+        self.check(f, "End the challenge at a certain round (off = keep going until a round is lost)", "rbc.endAtRound")
+        self.number(f, "End after finishing round", "rbc.stopRound", 1, 99, note="Then it quits and claims the rewards")
+        self.check(f, "Take goo quests (uses Gumdrops on them)", "rbc.gooQuests")
+        ttk.Label(f, text="Log", style="Head.TLabel").pack(anchor="w", pady=(12, 4))
+        self.logbox = tk.Text(f, bg=FIELD, fg=FG, relief="flat", height=10, wrap="word", state="disabled", highlightthickness=0,
+                              font=("Segoe UI", 9), padx=10, pady=8)
+        self.logbox.pack(fill="both", expand=True)
+        for k, c in KIND.items():
+            self.logbox.tag_configure(k, foreground=c)
+
+    def t_upgrades(self, f):
+        self.head(f, "Which upgrades it buys")
+        mode = self.bind(tk.StringVar(), "rbc.upgradeMode")
+        for v, t in (("none", "Don't buy upgrades"), ("pick", "Only the ones in my list, top one first"),
+                     ("auto", "Let the macro decide")):
+            ttk.Radiobutton(f, text=t, value=v, variable=mode, style="Card.TRadiobutton").pack(anchor="w")
+        box = ttk.Frame(f, style="Card.TFrame")
+        box.pack(fill="both", expand=True, pady=10)
+        left, mid, right = (ttk.Frame(box, style="Card.TFrame") for _ in range(3))
+        left.pack(side="left", fill="both", expand=True)
+        mid.pack(side="left", padx=12)
+        right.pack(side="left", fill="both", expand=True)
+
+        def tree(parent, title):
+            ttk.Label(parent, text=title, style="Dim.TLabel").pack(anchor="w", pady=(0, 4))
+            t = ttk.Treeview(parent, show="tree", selectmode="extended", height=9)
+            sb = ttk.Scrollbar(parent, command=t.yview)
+            t.configure(yscrollcommand=sb.set)
+            sb.pack(side="right", fill="y")
+            t.pack(side="left", fill="both", expand=True)
+            return t
+        have, mine = tree(left, "All upgrades"), tree(right, "My list")
+        self.mine = mine
+
+        def show(select=()):
+            chosen = self.cfg["rbc"]["upgrades"]
+            y = have.yview()[0]
+            have.delete(*have.get_children())
+            mine.delete(*mine.get_children())
+            for group, names in plan.UPGRADES.items():
+                have.insert("", "end", iid="#" + group, text=group, open=True)
+                for n in names:
+                    if n not in chosen:
+                        have.insert("#" + group, "end", iid=n, text=n)
+            for n in chosen:
+                mine.insert("", "end", iid=n, text=n)
+            mine.selection_set([s for s in select if s in chosen])
+            have.yview_moveto(y)
+            control.save(self.cfg)
+
+        def add(*_):
+            new = [n for n in have.selection() if not n.startswith("#")]
+            self.cfg["rbc"]["upgrades"] += new
+            show(new)
+
+        def remove(*_):
+            gone = set(mine.selection())
+            self.cfg["rbc"]["upgrades"] = [n for n in self.cfg["rbc"]["upgrades"] if n not in gone]
+            show()
+
+        def move(by):
+            sel, lst = mine.selection(), self.cfg["rbc"]["upgrades"]
+            idx = sorted((lst.index(n) for n in sel), reverse=by > 0)
+            if idx and all(0 <= i + by < len(lst) for i in idx):
+                for i in idx:
+                    lst[i], lst[i + by] = lst[i + by], lst[i]
+            show(sel)
+        for t, c in (("Add", add), ("Remove", remove), ("Move up", lambda: move(-1)), ("Move down", lambda: move(1))):
+            ttk.Button(mid, text=t, command=c).pack(fill="x", pady=4)
+        have.bind("<Double-1>", add)
+        mine.bind("<Double-1>", remove)
+        show()
+        self.number(f, "Cogs to keep for upgrades", "rbc.cogsForUpgrades", 0, 500,
+                    note="Held back when it buys drives, until the last round")
+
+    def t_materials(self, f):
+        self.head(f, "Materials to use each round",
+                  "Pick an item or type any item's name as the Inventory shows it. Rounds: all, 5, 1-4, 7, 9+. "
+                  "Again after 0 seconds means once per round.")
+        self.check(f, "Only use drives if I have Digital Bee in the challenge", "rbc.drivesOnlyDigital")
+        cols = (("item", "Item", 230), ("rounds", "Rounds", 110), ("amount", "Amount", 80), ("every", "Again after (s)", 110))
+        t = ttk.Treeview(f, columns=[c[0] for c in cols], show="headings", height=8)
+        for c, title, w in cols:
+            t.heading(c, text=title, anchor="w")
+            t.column(c, width=w, anchor="w")
+        t.pack(fill="both", expand=True, pady=8)
+        self.mats = t
+        row = ttk.Frame(f, style="Card.TFrame")
+        row.pack(fill="x", pady=4)
+        v = {"item": tk.StringVar(), "rounds": tk.StringVar(value="all"), "amount": tk.StringVar(value="1"),
+             "every": tk.StringVar(value="0")}
+        self.mat_vars = v
+        for key, label, w in (("item", "Item", 22), ("rounds", "Rounds", 9), ("amount", "Amount", 6), ("every", "Again after", 6)):
+            cell = ttk.Frame(row, style="Card.TFrame")
+            cell.pack(side="left", padx=(0, 10))
+            ttk.Label(cell, text=label, style="Dim.TLabel").pack(anchor="w")
+            if key == "item":
+                ttk.Combobox(cell, values=plan.MATERIALS, textvariable=v[key], width=w).pack()
+            else:
+                ttk.Entry(cell, textvariable=v[key], width=w).pack(ipady=2)
+
+        def show():
+            t.delete(*t.get_children())
+            for i, m in enumerate(self.cfg["rbc"]["materials"]):
+                t.insert("", "end", iid=str(i), values=[m[c[0]] for c in cols])
+            control.save(self.cfg)
+
+        def add():
+            m = {k: x.get().strip() for k, x in v.items()}
+            m = {"item": m["item"], "rounds": m["rounds"] or "all", "amount": m["amount"] or "1", "every": m["every"] or "0"}
+            wrong = plan.check_material(m)
+            if wrong:
+                return messagebox.showwarning("Robo Macro", wrong, parent=self.root)
+            self.cfg["rbc"]["materials"].append({**m, "amount": int(m["amount"]), "every": int(m["every"])})
+            show()
+
+        def remove():
+            gone = {int(i) for i in t.selection()}
+            self.cfg["rbc"]["materials"] = [m for i, m in enumerate(self.cfg["rbc"]["materials"]) if i not in gone]
+            show()
+        self.add_material = add
+        ttk.Button(row, text="Add", command=add).pack(side="left", anchor="s")
+        ttk.Button(row, text="Remove", command=remove).pack(side="left", anchor="s", padx=8)
+        show()
+
+    def t_drives(self, f):
+        self.head(f, "Drives to buy with your cogs",
+                  "Bought at the drive shop above Robo Bear between rounds. It takes turns between the ones you tick.")
+        self.check(f, "Go to the drive shop and buy drives", "rbc.buyDrives")
+        for c in plan.COLOURS:
+            row = ttk.Frame(f, style="Card.TFrame")
+            row.pack(fill="x", pady=4)
+            ttk.Checkbutton(row, text=f"{c} Drive", width=16, style="Card.TCheckbutton",
+                            variable=self.bind(tk.BooleanVar(), f"rbc.drives.{c}.on")).pack(side="left")
+            ttk.Label(row, text="Most per challenge", style="Dim.TLabel").pack(side="left", padx=(10, 6))
+            ttk.Spinbox(row, from_=0, to=99, width=5, textvariable=self.bind(
+                tk.StringVar(), f"rbc.drives.{c}.max", lambda t: max(0, int(t)))).pack(side="left")
+            ttk.Label(row, text=f"{plan.DRIVE_COST[c]} cogs" + (" + 5 of each other drive" if c == "Glitched" else ""),
+                      style="Dim.TLabel").pack(side="left", padx=12)
+        ttk.Label(f, text="0 = no limit. Every drive also costs honey, and that price goes up with each one you buy.",
+                  style="Dim.TLabel").pack(anchor="w", pady=8)
+
+    def t_setup(self, f):
+        self.head(f, "Setup")
+        self.number(f, "Hive slot", "settings.hiveSlot", 1, 6, note="1 is next to the red cannon")
+        self.number(f, "Movespeed without buffs", "settings.moveSpeed", 16, 60, 0.1, float,
+                    note="In the game: Settings menu, Movespeed. Wrong = missed paths")
+        self.number(f, "How many bees you have", "settings.beeCount", 1, 50)
+        self.choice(f, "Hive colour", "settings.hiveType", ("Blue", "Red", "White"))
+        self.choice(f, "Glider", "settings.glider", ("Glider", "Parachute"))
+        row = ttk.Frame(f, style="Card.TFrame")
+        row.pack(fill="x", pady=3)
+        ttk.Label(row, text="Private server link (for rejoining)", style="Card.TLabel", width=34).pack(side="left")
+        ttk.Entry(row, textvariable=self.bind(tk.StringVar(), "settings.privateServer"), width=44).pack(side="left", ipady=2)
+        self.check(f, "Rejoin when Roblox disconnects", "settings.autoReconnect")
+        ttk.Frame(f, style="Card.TFrame", height=10).pack()
+        self.head(f, "Path test", "Walks to Robo Bear, then to the drive shop, until each one worked 10 times in a row. It "
+                  "tunes the glider timing for your PC and uses no Robo Pass or cogs. Run this before your first challenge.")
+        ttk.Button(f, text="Run path test", command=self.test).pack(anchor="w")
+
+    # ---------------------------------------------------------------- doing things
+    def start(self):
+        if not self.ctl.go(control.challenge, "The Robo Bear Challenge"):
+            self.status.set("Already running")
+
+    def test(self):
+        if not self.ctl.go(control.test_ways, "The path test"):
+            self.status.set("Already running")
+
+    def hotkeys(self):
+        if os.name != "nt":
+            return
+        from hivemind import win
+        self.hk = win.Hotkeys(lambda t, k="warn": self.q.put(("log", t, k)))
+        self.hk.start()
+        self.hk.set({self.keys["start"]: lambda: self.q.put(("start", "", "")), self.keys["pause"]: self.ctl.pause, self.keys["stop"]: self.ctl.stop})
+
+    def pump(self):
+        """Log lines and status from the macro's thread: Tk may only be touched from its own."""
+        try:
+            while True:
+                what, text, kind = self.q.get_nowait()
+                if what == "status":
+                    self.status.set(text)
+                    continue
+                if what == "start":
+                    self.start()
+                    continue
+                self.logbox.configure(state="normal")
+                self.logbox.insert("end", text + "\n", kind if kind in KIND else "info")
+                if int(self.logbox.index("end-1c").split(".")[0]) > 600:
+                    self.logbox.delete("1.0", "100.0")
+                self.logbox.configure(state="disabled")
+                self.logbox.see("end")
+        except queue.Empty:
+            pass
+        self.root.after(100, self.pump)
+
+    def close(self):
+        self.ctl.stop()
+        if self.ctl.thread:
+            self.ctl.thread.join(3)
+        self.root.destroy()
+
+
+def main():
+    if os.name == "nt":
+        from hivemind import ocr  # noqa: F401  sets the DPI mode through win before the window opens
+        from hivemind import paddle, win  # noqa: F401
+        ocr.MODE = lambda: "Optimized"
+        if not paddle.load():
+            root = tk.Tk()
+            root.withdraw()
+            messagebox.showerror("Robo Macro", "The screen reader didn't start. " + ("Download RoboMacro.exe again."
+                                 if getattr(sys, "frozen", False) else "Delete the .venv folder and run RoboMacro.bat again.")
+                                 + f"\n\n{paddle._s.get('why')}")
+            return
+    root = tk.Tk()
+    App(root)
+    root.mainloop()
