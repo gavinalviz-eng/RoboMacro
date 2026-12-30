@@ -8,7 +8,7 @@ A Bee Swarm Simulator macro that only does the Robo Bear Challenge. Windows only
 
 1. Get `RoboMacro.exe` and put it in a folder of its own. It needs nothing else installed. (From source instead: install 64-bit Python 3.11 to 3.14 with "Add python.exe to PATH" ticked, then run `RoboMacro.bat`.)
 2. Double-click it. It takes a few seconds to open. It makes a `settings` folder next to itself for your settings, the log and the pictures.
-3. Open **Setup and path test**. Set your hive slot, movespeed, bee count, hive colour and glider.
+3. Open **Setup and path test**. Set your hive slot, movespeed, bee count, hive colour, glider and sprinkler.
 4. In the game: be at your own hive, normal PC layout, any window size of about 1920x1080, and own a Glider or Parachute.
 5. Click **Run path test**. It should end with PASSED for both Robo Bear and the drive shop.
 6. Set your upgrades, materials and drives, then press F3. F4 pauses, F5 stops.
@@ -31,9 +31,28 @@ Then it goes back to Robo Bear for the next round, or ends the challenge at the 
 - **Cog Amulets.** When the game asks, it keeps your old one.
 - **Upgrades** the macro can't afford are skipped. "Cogs to keep for upgrades" stops the drive shop from taking them all.
 
+## Getting around
+
+The macro resets only when it has to. It walks from field to field, and back to the red cannon and Robo Bear after a round, using a map of the game. It still resets when:
+
+- it leaves Robo Bear for a field you haven't taught it a way to (see below),
+- it isn't sure where it is, or a path missed,
+- a drive is due and one was already used since the last reset (the game needs a reset in between),
+- the way on foot would take much longer, or the round is running out of time.
+
+**Teach it a way from Robo Bear:** open **Travel**, pick a field and click **Teach it**. The macro goes to Robo Bear, then it's your turn: go to the field with W A S D and Space, turn the camera only with the `,` and `.` keys, and stand still in the middle for 4 seconds. It checks the field, walks the way once by itself, and keeps it only if that worked.
+
+**Position check:** when it lands in a field it looks at the ground from above and matches it with the map. While it gathers it keeps watching for your sprinkler and for the quest going up. With no sign of either for 14 seconds it looks from above again, and goes back if it's in the wrong place. The line under the buttons shows what it sees.
+
+**Sprinkler:** pick yours and its hotbar slot in **Setup and path test**. It's placed at the start of every gather, and placed again if it doesn't show.
+
+## Hive combos
+
+With "Prioritize bees that are in hive combos" on (**Challenge** tab), the bee it picks each round is the one that brings a hive combo closest to complete with the bees already picked. Digital Bee still goes first, because the drives go onto it. Combos that need a mutation are left out, because the bee menu doesn't show mutations. So are The Accelerators and Walk On The Wild Side, because they halve one of your boosts. Untick it to pick by the normal bee ranking.
+
 ## Between rounds and at the end
 
-After every round the macro goes back to Robo Bear by itself, from anywhere on the map, and starts the next one. It resets your character, which puts you at your hive, and takes the cannon from there. If Roblox disconnects it rejoins, claims a hive and carries on.
+After every round the macro goes back to Robo Bear by itself and starts the next one. If Roblox disconnects it rejoins, claims a hive and carries on.
 
 With "End the challenge at a certain round" ticked, it finishes that round, then quits and claims the rewards. The game's Quit button only shows during a round, so it starts the next round just to press it. Unticked, it keeps going until a round is lost.
 

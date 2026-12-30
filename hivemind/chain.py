@@ -297,7 +297,7 @@ def way(at, goal, v, place=None, fly=0):
 
 # ---------------------------------------------------------------- walking them
 def on(g):
-    return bool(g.ctl.cfg("settings.chainEvents", True))
+    return bool(g.ctl.cfg("paths.noReset", True))
 
 
 def reset(g, convert=True):
@@ -350,6 +350,13 @@ def judge(g, ok):
         new.update({k: [old.get(k, [0])[0] + 1, time.time()] for k in links})
     if new != old:
         _file().write_text(json.dumps(new, indent=1), encoding="utf-8")
+
+
+def forgive(link):
+    """A way that was taught anew: its old misses don't count any more."""
+    old = _misses()
+    if old.pop(link, None):
+        _file().write_text(json.dumps(old, indent=1), encoding="utf-8")
 
 
 def missed(g):
@@ -454,7 +461,7 @@ def go(g, place, route="", turned=None):
     if not straight:
         return False
     secs = straight[0] + (LOOK if place.startswith("field:") and not (straight[1] and straight[1][-1][0].get("fly")) else 0)
-    if secs > usual - 1:
+    if secs > usual - 1 + getattr(g, "patience", 0):  # (Robo Macro: so much longer is fine too, to save a reset)
         return False
     note(g, f"to {label(place)}: about {secs:.0f} s instead of {usual:.0f} s by the usual way")
     if not _set_off(g, straight[1], place):
@@ -471,7 +478,7 @@ def _on_foot(g, route, v):
     """(seconds, links) to the Red Cannon from where you stand, for a route that starts there, when that's quicker than a
     reset and the walk from your own hive."""
     foot = way(g.at, CANNON, v, g.place, flies(g)) if route.startswith("cannon") else None
-    return foot if foot and foot[0] < RESET + (g.route_slot() - 1) * game.SLOT_GAP * 4 / v - 1 else None
+    return foot if foot and foot[0] < RESET + (g.route_slot() - 1) * game.SLOT_GAP * 4 / v - 1 + getattr(g, "patience", 0) else None
 
 
 def to_cannon(g, route):

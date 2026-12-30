@@ -5,7 +5,10 @@ import sys
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from . import control, plan
+from . import control, plan, ways
+
+FIELDS = ("Pine Tree", "Rose", "Cactus", "Pumpkin", "Strawberry", "Spider", "Bamboo", "Pineapple", "Stump", "Mountain Top",
+          "Mushroom", "Sunflower", "Dandelion", "Blue Flower", "Clover", "Pepper")
 
 BG, CARD, FG, DIM, ACC, FIELD = "#15181d", "#1e2229", "#e8eaed", "#9aa3ad", "#4dd650", "#2a2f38"
 KIND = {"ok": "#6fe073", "warn": "#ffc65c", "err": "#ff7b72", "info": "#c5cbd3"}
@@ -16,7 +19,7 @@ class App:
         self.root, self.q = root, queue.Queue()
         self.cfg = control.load()
         self.ctl = control.Control(self.cfg, lambda t, k="info": self.q.put(("log", t, k)),
-                                   lambda t: self.q.put(("status", t, "")))
+                                   lambda t: self.q.put(("status", t, "")), lambda t: self.q.put(("where", t, "")))
         root.title("Robo Macro")
         root.configure(bg=BG)
         root.geometry("860x680")
@@ -34,10 +37,14 @@ class App:
         ttk.Button(bar, text=f"Stop ({self.keys['stop']})", command=self.ctl.stop).pack(side="left")
         ttk.Label(bar, textvariable=self.status, style="Status.TLabel", wraplength=360).pack(side="left", padx=16)
 
+        self.where = tk.StringVar(value="Position check: waiting for the macro to start")
+        ttk.Label(root, textvariable=self.where, style="Status.TLabel").pack(anchor="w", padx=16, pady=(0, 8))
+
         tabs = ttk.Notebook(root)
         tabs.pack(fill="both", expand=True, padx=14, pady=(0, 14))
         for name, build in (("Challenge", self.t_run), ("Upgrades", self.t_upgrades), ("Materials", self.t_materials),
-                            ("Buy drives", self.t_drives), ("Setup and path test", self.t_setup)):
+                            ("Buy drives", self.t_drives), ("Setup and path test", self.t_setup),
+                            ("Travel", self.t_travel)):
             f = ttk.Frame(tabs, padding=16, style="Card.TFrame")
             tabs.add(f, text=name)
             build(f)
@@ -129,6 +136,7 @@ class App:
         self.check(f, "End the challenge at a certain round (off = keep going until a round is lost)", "rbc.endAtRound")
         self.number(f, "End after finishing round", "rbc.stopRound", 1, 99, note="Then it quits and claims the rewards")
         self.check(f, "Take goo quests (uses Gumdrops on them)", "rbc.gooQuests")
+        self.check(f, "Prioritize bees that are in hive combos", "rbc.hiveCombos")
         ttk.Label(f, text="Log", style="Head.TLabel").pack(anchor="w", pady=(12, 4))
         self.logbox = tk.Text(f, bg=FIELD, fg=FG, relief="flat", height=10, wrap="word", state="disabled", highlightthickness=0,
                               font=("Segoe UI", 9), padx=10, pady=8)
@@ -276,6 +284,8 @@ class App:
         self.number(f, "How many bees you have", "settings.beeCount", 1, 50)
         self.choice(f, "Hive colour", "settings.hiveType", ("Blue", "Red", "White"))
         self.choice(f, "Glider", "settings.glider", ("Glider", "Parachute"))
+        self.choice(f, "Sprinkler", "settings.sprinkler", ("Supreme", "Diamond", "Golden", "Silver", "Basic", "None"))
+        self.number(f, "Hotbar slot of your sprinkler", "settings.sprinklerKey", 1, 7, note="The number key you press for it")
         row = ttk.Frame(f, style="Card.TFrame")
         row.pack(fill="x", pady=3)
         ttk.Label(row, text="Private server link (for rejoining)", style="Card.TLabel", width=34).pack(side="left")
@@ -286,7 +296,41 @@ class App:
                   "tunes the glider timing for your PC and uses no Robo Pass or cogs. Run this before your first challenge.")
         ttk.Button(f, text="Run path test", command=self.test).pack(anchor="w")
 
+    def t_travel(self, f):
+        self.head(f, "Getting around")
+        self.check(f, "Go straight from place to place instead of resetting", "paths.noReset")
+        self.check(f, "Check the position all the time (sprinkler, quest progress, and a look from above)", "paths.check")
+        ttk.Label(f, text="It then resets only when it has to: there is no known way on foot (like from Robo Bear until you teach it one), it "
+                  "isn't sure where it is, a second drive of the same colour is due, or the round is running out of time.", style="Dim.TLabel", wraplength=780,
+                  justify="left").pack(anchor="w", pady=(2, 14))
+        self.head(f, "Teach it a way from Robo Bear to a field", "Until you teach it one, it resets to leave Robo Bear. Pick a field "
+                  "and click Teach it. The macro goes to Robo Bear, then it's your turn: go to the field with W A S D and Space, "
+                  "turn the camera only with the , and . keys, and stand still in the middle. It checks the field, then "
+                  "walks it once by itself. Teach it without speed buffs.")
+        row = ttk.Frame(f, style="Card.TFrame")
+        row.pack(fill="x")
+        self.teach_field = tk.StringVar(value="Pine Tree")
+        ttk.Combobox(row, values=FIELDS, state="readonly", width=16, textvariable=self.teach_field).pack(side="left")
+        ttk.Button(row, text="Teach it", command=self.teach).pack(side="left", padx=8)
+        ttk.Button(row, text="Forget it", command=self.forget).pack(side="left")
+        self.taught = tk.StringVar()
+        ttk.Label(f, textvariable=self.taught, style="Dim.TLabel", wraplength=780).pack(anchor="w", pady=8)
+        self.show_taught()
+
     # ---------------------------------------------------------------- doing things
+    def show_taught(self):
+        self.taught.set("Taught so far: " + (", ".join(sorted(ways.load())) or "none"))
+
+    def teach(self):
+        if not self.ctl.go(control.teach(self.teach_field.get()), "Teaching a way"):
+            self.status.set("Already running")
+
+    def forget(self):
+        w = ways.load()
+        if w.pop(self.teach_field.get(), None):
+            ways.save(w)
+        self.show_taught()
+
     def start(self):
         if not self.ctl.go(control.challenge, "The Robo Bear Challenge"):
             self.status.set("Already running")
@@ -310,6 +354,10 @@ class App:
                 what, text, kind = self.q.get_nowait()
                 if what == "status":
                     self.status.set(text)
+                    self.show_taught()
+                    continue
+                if what == "where":
+                    self.where.set("Position check: " + text)
                     continue
                 if what == "start":
                     self.start()

@@ -5,7 +5,7 @@ import threading
 import time
 from collections import Counter
 from pathlib import Path
-from hivemind import HOME
+from hivemind import HOME as APP_FOLDER
 
 import numpy as np
 
@@ -892,6 +892,7 @@ class Game:
     # The map (chain.py): where you stand in the world in studs (x, z), None when it isn't known, and the camera's turns
     # from facing the hives. Every step with a walking key down counts, whoever holds it.
     # walked: tiles since that was last checked against the picture. place: where that was ("field:Spider", "clock").
+    lives = 0  # respawns so far: a drive of each colour works again after one
     at, yaw, walked, place, links, _counted, _v = None, 0, 0.0, None, (), 0.0, 32.0
 
     def _count(self, tiles=None):
@@ -2076,6 +2077,7 @@ class Game:
     def reset(self, convert=True):
         """Respawn on the hive pad and point the camera away from the hive, ready for any walk path. convert=False:
         don't empty the bag first (?players only walks the hive row: it waited for the whole bag, owner 2026-12-21)."""
+        self.lives += 1
         self.tilted = 0  # a respawn puts the camera's tilt back to the default
         self.at_home = self.by_cannon = False
         for attempt in range(1, 6):
@@ -2149,6 +2151,7 @@ class Game:
         ~8 s; Robo Bear rounds, owner 2026-12-16). False if it isn't on the pad after all. Like coming home on foot,
         walking routes still reset first (from_hive)."""
         self.shift_lock(False)
+        self.lives += 1
         self.tilted = 0  # a respawn puts the tilt back
         t0, seen = time.time(), 0
         while time.time() - t0 < 4 and seen < 2:
@@ -2620,7 +2623,7 @@ class Game:
         can be seen afterwards (owner, 2026-12-24: "failed bad, check what just happened", and there was no picture)."""
         try:
             from PIL import Image
-            d = HOME / "settings" / "captures" / time.strftime("%Y-%m-%d") / "missed"
+            d = APP_FOLDER / "settings" / "captures" / time.strftime("%Y-%m-%d") / "missed"
             d.mkdir(parents=True, exist_ok=True)
             Image.fromarray(self.shot(0, 0, self.w, self.h).astype("uint8")).save(
                 d / f"{time.strftime('%H%M%S')}_{re.sub(r'[^A-Za-z0-9]+', '_', what)}.jpg", quality=88)
@@ -2638,7 +2641,7 @@ class Game:
             every = max(0.5, float(str(self.ctl.cfg("vision.captureEvery", "5s")).rstrip("s")))
         except ValueError:
             every = 5.0
-        folder = HOME / "settings" / "captures" / time.strftime("%Y-%m-%d")
+        folder = APP_FOLDER / "settings" / "captures" / time.strftime("%Y-%m-%d")
         (folder / "chase").mkdir(parents=True, exist_ok=True)
         self._capture = {"q": []}  # chase_duped adds (frame, note) here; saved below, so the chase never waits
         on.set()
@@ -2760,6 +2763,58 @@ class Game:
         threading.Thread(target=run, daemon=True).start()
         return done
 
+    # Tiles between the sprinklers of the kinds that place more than one (Natro's nm_setSprinkler)
+    SPRINKLERS = {"Basic": "", "Silver": "w", "Golden": "wa", "Diamond": "was", "Supreme": ""}
+    SPRINKLER_GAP = 4.5
+
+    def _sprinkler_refused(self):
+        """The game's message about the last try: "field" (you aren't in one), "close" (too near another one) or None."""
+        from . import ocr
+        said = " ".join(t for t, _ in ocr.read(self.shot(self.w // 2, self.h // 2, self.w // 2, self.h // 2), scale=1.5)).lower()
+        return "field" if "standing in" in said else "close" if "this close" in said else None
+
+    def place_sprinkler(self):
+        """Put your sprinkler (or all of them) down here and make sure of it. Raises Lost when the game says this isn't a
+        field: the surest sign of being in the wrong place."""
+        kind = self.ctl.cfg("settings.sprinkler", "Supreme")
+        if kind not in self.SPRINKLERS:
+            return
+        key, legs = str(self.ctl.cfg("settings.sprinklerKey", 1)), self.SPRINKLERS[kind]
+        from . import rbc
+        for n in range(3):
+            if legs:
+                win.key_down("space")
+                self.ctl.sleep(0.2)
+                self.tap(key)
+                win.key_up("space")
+            else:
+                self.tap(key)
+            self.ctl.sleep(0.8)
+            why = self._sprinkler_refused()
+            if why == "field":
+                raise Lost("the game says this isn't a field (it refused the sprinkler)")
+            if kind != "Supreme" and not why:
+                break
+            if kind == "Supreme" and any(rbc.sprinkler_near(self) or self.ctl.sleep(0.3) for _ in range(4)):
+                break
+        else:
+            if not getattr(self, "_sprinkler_told", False):
+                self._sprinkler_told = True
+                self.ctl.log(f"I pressed {key} 3 times but can't see a {kind} sprinkler. Check the sprinkler and its hotbar "
+                             "key in Setup", "warn")
+        for k in legs:
+            self.walk(self.SPRINKLER_GAP, [k])
+            self.ctl.sleep(0.5)
+            win.key_down("space")
+            self.ctl.sleep(0.2)
+            self.tap(key)
+            win.key_up("space")
+            self.ctl.sleep(0.9)
+        for a, b in ("ws", "ad"):  # back to where the first one stands
+            n = legs.count(a) - legs.count(b)
+            if n:
+                self.walk(self.SPRINKLER_GAP * n, [b])
+
     def gather(self, slot):
         from .tasks import NIGHT
         c = lambda k, d=None: self.ctl.cfg(f"gather.slot{slot}.{k}", d)
@@ -2821,7 +2876,7 @@ class Game:
             to_spot = []  # the anchor walked to the start spot; it's also how each loop re-aligns
         for keys, tiles in to_spot:
             self.walk(tiles, keys)
-        self.tap("1")
+        self.place_sprinkler()
         if turns:
             self.tap("." if turns > 0 else ",", abs(turns))
         # A quest gather (quests.gather_field): its quest stays in view in the Quests menu, read every 3 s, and the

@@ -13,11 +13,17 @@ def install():
     win.held, win.events = set(), events
     win.SC = {}
 
+    win.moving = None  # (as the real one: the map is told before a walking key changes)
+
     def down(k):
+        if win.moving and k in "wasd" and k not in win.held:
+            win.moving()
         win.held.add(k)
         events.append(("down", k))
 
     def up(k):
+        if win.moving and k in "wasd" and k in win.held:
+            win.moving()
         win.held.discard(k)
         events.append(("up", k))
     win.key_down, win.key_up = down, up

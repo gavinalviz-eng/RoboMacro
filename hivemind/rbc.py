@@ -15,6 +15,7 @@ to Robo Bear and the drive shop. Those choices live in robo/plan.py."""
 import re
 import threading
 import time
+from collections import Counter
 from pathlib import Path
 from hivemind import HOME
 
@@ -375,9 +376,40 @@ BEES = {"Digital Bee": 100, "Hasty Bee": 88, "Precise Bee": 86, "Vicious Bee": 8
         "Buoyant Bee": 52, "Puppy Bee": 50, "Bucko Bee": 48, "Riley Bee": 48, "Festive Bee": 46, "Gummy Bee": 30}
 
 
-def pick_bee(bees, have=(), hive="Blue", rnd=1):
+def combo_bonus(b, have=(), gifted=(), hive="Blue", left=99):
+    """How much this bee helps a hive combo along: (points, the combo's name, how many of its bees that makes, its size).
+    have = the bees picked so far, gifted = the gifted ones of them, left = bees still to pick after this one. Combos that
+    need a mutation are left out: the bee menu doesn't show those."""
+    from .combos import combos, untested
+    col = {"Blue": 0, "Red": 1, "White": 2}.get(hive, 3)
+    best = (0, "", 0, 0)
+    for c in combos():
+        if c["mutation"] or c["id"] in untested():
+            continue
+        pool, star = Counter(have), Counter(gifted)
+        plain, missing = pool - star, []
+        for kind, need, *_ in sorted(c["bees"], key=lambda x: not x[1]):  # gifted places first
+            n = f"{kind} Bee"
+            if not need and plain[n]:
+                plain[n] -= 1
+            elif star[n]:
+                star[n] -= 1
+            else:
+                missing.append((n, need))
+        size, got = len(c["bees"]), len(c["bees"]) - len(missing) + 1
+        if len(missing) - 1 <= left and any(n == b["name"] and (b["gifted"] or not need) for n, need in missing):
+            points = (120 if got == size else 90 * (got / size) ** 2) + min(max(c["worth"][col], 0), 10)
+            best = max(best, (points, c["name"], got, size))
+    return best
+
+
+def pick_bee(bees, have=(), hive="Blue", rnd=1, combos=False, gifted=(), left=99):
     def score(b):
         v = BEES.get(b["name"], 40) + b["level"] * 0.5 + (4 if b["gifted"] else 0)
+        if combos:
+            v += combo_bonus(b, have, gifted, hive, left)[0]
+            if b["name"] == "Digital Bee" and "Digital Bee" not in have:
+                v += 200  # still first: the drives go onto it
         if b["name"] == "Buoyant Bee" and hive == "Blue" and "Buoyant Bee" not in have:
             v += 45
         if b["name"] == "Vicious Bee":  # kills what chases you, which a blue hive can't well; not needed at first (owner)
@@ -822,17 +854,23 @@ def prepare(g, ctl, m, state):
             _click(g, ctl, best["at"], 0.8)
             m = _wait_menu(g, ctl, 5)
         elif m["screen"] == "bee":
-            b = pick_bee(m["bees"], state["bees"], hive, rnd)
+            combos, stars = bool(ctl.cfg("rbc.hiveCombos", True)), state.setdefault("gifted", [])
+            left = max(0, last - rnd)
+            b = pick_bee(m["bees"], state["bees"], hive, rnd, combos, stars, left)
             if b is None:
                 stuck += 1
                 if stuck > 6:
                     raise Over("couldn't read the bees")
                 m = _wait_menu(g, ctl, 2)
                 continue
+            _, combo, got, size = combo_bonus(b, state["bees"], stars, hive, left) if combos else (0, "", 0, 0)
             state["bees"].append(b["name"])
+            if b["gifted"]:
+                stars.append(b["name"])
             if b["name"] == "Digital Bee":
                 tasks.mark("rbc_digital", 1)  # kept, for a challenge that's carried on later
-            ctl.log(f"Round {rnd} bee · {b['name']} (from {', '.join(x['name'] for x in m['bees'])})", "info")
+            ctl.log(f"Round {rnd} bee · {b['name']} (from {', '.join(x['name'] for x in m['bees'])})"
+                    + (f" · hive combo {combo}: {got} of {size}" if combo else ""), "info")
             _click(g, ctl, b["at"], 0.8)
             m = _wait_menu(g, ctl, 5)
         else:
@@ -1053,6 +1091,51 @@ def patrol(g):
             g.walk(4, [k])
 
 
+SURE = 14  # seconds without any sign of being in the field before it's looked at from above
+
+
+def in_place(g, ctl, field):
+    """Look at the ground from above and match it with the field's outline on the map. True: you're in `field`, and the map
+    knows exactly where. False: that isn't it. None: can't tell (switched off, or a field the map has no colours of)."""
+    from . import chain
+    if not ctl.cfg("paths.check", True) or field not in chain.COLOURS:
+        return None
+    if g.at is None:
+        chain.arrive(g, f"field:{field}")
+    ctl.where(f"Checking that this is {field}")
+    yaw = g.yaw
+    ok = chain.look(g, field)
+    chain.turn(g, yaw)
+    ctl.where(f"In {field} (seen from above)" if ok else f"Not sure this is {field}")
+    return ok
+
+
+def straight_on(g, ctl, state, drives, left=ROUND_SECS):
+    """Begin the next trip where you stand instead of with a reset. A reset is only for when it has to be: nobody knows where
+    you are, or a drive is waiting that only works again after one. A full bag is carried home on foot while there's time."""
+    from . import chain
+    if not (chain.on(g) and getattr(g, "at", None)) or drives and state.get("drive_life") == g.lives:
+        return False
+    if (g.backpack() or 0) < chain.FULL:
+        return True
+    return left > 150 and empty_on_foot(g, ctl)
+
+
+def empty_on_foot(g, ctl):
+    """Walk home from the field you're in and make honey there. False: not from here, or the hive wasn't found."""
+    from . import chain
+    from .game import TO_HIVE
+    field = chain.in_field(g.at, g.place)
+    if field not in TO_HIVE:
+        return False
+    ctl.where("Walking home with a full backpack")
+    if not g.walk_home(field, may_reset=False):
+        g.at = None
+        return False
+    g.convert()
+    return True
+
+
 def play(g, ctl, quest, state):
     """One round after START ROUND: gather for the quest until the panel goes away. True = round won."""
     from .game import Lost
@@ -1061,6 +1144,7 @@ def play(g, ctl, quest, state):
     fresh = True  # the round's first trip
     todo, field, at, loaded = list(quest), None, None, False  # at: the field the last trip gathered in
     died = False  # the last trip ended with dying: you're on the hive pad already
+    unsure = {}  # field: how often the look from above didn't find it this round
     state["not_at_hive"] = False  # (no Mechsquitos came to the hive this round)
     state["hopeless"] = False  # (a new round: the last one's says nothing about it)
     state["used_round"], state["missing"], state["drives_used"] = {}, set(), {}  # what this round has used so far
@@ -1101,6 +1185,8 @@ def play(g, ctl, quest, state):
         tell_alt(ctl, lead(todo, state, ctl, field))
         doing = "converting" if convert else "fighting at the hive" if field == "hive" else field
         ctl.status(f"Robo Bear Challenge · round {state['round']} · {doing}")
+        # So many seconds longer than a reset may a straight way take: fewer when the round is nearly over
+        g.patience = 40 if last["left"] - (time.time() - last["t"]) > 150 else 5
         stay = state.pop("want", None) and at == field and not convert  # items used mid-field: go on right here
         try:
             if convert and at:  # on foot: a reset loses the pollen (owner; 1,141,152 carried, 34,000 counted, 2026-12-16)
@@ -1110,7 +1196,9 @@ def play(g, ctl, quest, state):
                     ctl.log(f"Round {state['round']}: didn't find the hive with the pollen; starting over", "warn")
                     continue
             elif not stay and not getattr(g, "at_home", False) and not (died and g.died_home()):
-                g.reset()
+                if field == "hive" or not straight_on(g, ctl, state, (fresh or state["try_drives"]) and can_enhance(ctl, state),
+                                                           last["left"] - (time.time() - last["t"])):
+                    g.reset()
             died = False
             if not stay:
                 at = None
@@ -1127,10 +1215,16 @@ def play(g, ctl, quest, state):
                 if field == "hive":
                     pass  # already there
                 elif (fresh or state["try_drives"]) and can_enhance(ctl, state):
+                    life = g.lives
                     drives_on_the_way(g, ctl, state, field)
+                    if life == g.lives and state.get("drive_life") != life:
+                        use_drives(g, ctl, state, 15)  # walked straight there, so there was no flight to use them on
                 else:
                     g.goto_field(field)
                 fresh = False
+                if field != "hive" and getattr(g, "walked", 0) == 0 and in_place(g, ctl, field) is False:
+                    # (after a straight way chain.go has looked already.) Not a reason to go back yet: the sprinkler tells next
+                    unsure[field] = unsure.get(field, 0) + 1
             at = field
         except Exception as e:
             if type(e).__name__ in _STOPS:
@@ -1203,7 +1297,8 @@ def play(g, ctl, quest, state):
             if step not in (field, "convert"):  # (converting also needs to know how much is in the bag: check)
                 raise _Enough(f"next: {step}")
         sample, seen = g.bag_sample, {"t": time.time(), "gone": 0, "swing": time.time(), "look": 0.0, "enough": 0,
-                                      "bars": [], "died": False, "start": time.time()}
+                                      "bars": [], "died": False, "start": time.time(), "sure": time.time()}
+        doubt = []  # the reason to look from above
         looks, grown = [], []  # sprinkler sights, and (time, how much of the quest is done)
 
         def watch():
@@ -1234,11 +1329,19 @@ def play(g, ctl, quest, state):
             if time.time() - seen["look"] > 1:  # its sprinkler gone for long = out of the field (fell off an edge)
                 seen["look"] = time.time()
                 looks.append(sprinkler_near(g))
-                # and the quest stands still: things in front hid the sprinkler in Spider and Strawberry while it grew
-                old = [d for t, d in grown if t <= time.time() - 14]
-                if fell_out(looks) and old and grown[-1][1] - old[-1] < 0.012 and next_step(todo, state, ctl, field) != "convert":
+                # Any sign will do: the sprinkler in sight, or the quest going up (things in front hid the sprinkler in
+                # Spider and Strawberry while it grew). None for SURE seconds: stop and look from above
+                old = [d for t, d in grown if t <= time.time() - SURE]
+                if sum(looks[-12:]) >= 2:
+                    seen["sure"] = time.time()
+                    ctl.where(f"In {field} (your sprinkler is in sight)")
+                elif old and grown[-1][1] - old[-1] >= 0.004:
+                    seen["sure"] = time.time()
+                    ctl.where(f"In {field} (the quest is going up)")
+                elif time.time() - seen["sure"] > SURE and next_step(todo, state, ctl, field) != "convert":
                     # (not while collecting to convert: those bars only move at the hive, and going back loses the pollen)
-                    raise _Enough(f"fell out of {field}: going back")
+                    doubt.append(field)
+                    raise _Enough(f"no sign of {field} for {SURE} s: looking where I am")
             if "mouse" in win.held and time.time() - seen["swing"] > 4:  # the tool keeps swinging even if a hold got lost
                 seen["swing"] = time.time()
                 win.mouse_button(False)
@@ -1265,12 +1368,25 @@ def play(g, ctl, quest, state):
             loaded = next_step(todo, state, ctl, field) == "convert"  # bag full before the target: on foot, not by reset
         except (_Enough, Lost) as e:
             ctl.log(f"Round {state['round']}: {e}", "info")
+            if isinstance(e, Lost):  # certainly the wrong place: from the hive again
+                g.at, at = None, None
         finally:
             reading.clear()
             g.ctl = real
             del g.bag_sample  # back to the Game's own
             died = seen["died"]
-        if state.get("want"):
+            if died:
+                g.at = None  # the map still has you in the field
+        if doubt and not died:
+            here = in_place(g, ctl, field)
+            if here is False:
+                unsure[field] = unsure.get(field, 0) + 1
+            if here is False and unsure[field] < 2:
+                ctl.log(f"This isn't {field}: going there again", "warn")
+                g.at, at = None, None
+            else:  # right here after all (or the look can't tell): a new sprinkler, which the game refuses outside a field
+                state["want"] = state.get("want") or ["nothing"]
+        if [n for n in state.get("want") or () if n != "nothing"]:
             use_items(g, ctl, state["want"], state)
         left = last["left"] - (time.time() - last["t"])
         if state["hopeless"] and left < 81:
@@ -1477,6 +1593,8 @@ def use_drives(g, ctl, state, secs=60):
     try:
         box = _open_inventory(g, ctl)
         rows = _drag_drives(g, ctl, _wanted_drives(ctl, state, _to_drives(g, ctl, box)), secs, used) if box else []
+        if used:
+            state["drive_life"] = g.lives
         if rows and not used:
             _keep(g, "drive_no")
     finally:
@@ -1521,6 +1639,8 @@ def drives_on_the_way(g, ctl, state, field):
                 if found["rows"] and not used:
                     _keep(g, "drive_no")
             g.close_menus()
+    if used:
+        state["drive_life"] = g.lives
     _drives_done(ctl, state, found["rows"], used)
 
 
@@ -1758,9 +1878,52 @@ def _find_shop(g, ctl):
     return _at_shop(g)
 
 
-def _go(g, ctl, what, route, arrived, tries):
-    """From anywhere on the map: reset (that puts you on your hive pad), take the way, and only call it done once the game's own prompt says you're there. A miss (other players,
-    lag, a bee in the way) is reset and taken again. True when there."""
+SPOTS = {"Robo Bear": "giver:roboBear", "Drive Shop": "shop:Robo Bear's Shop"}  # their names on the map
+
+
+def arrive(g, place):
+    from . import chain
+    chain.arrive(g, place)
+
+
+def back_to_cannon(g, ctl, route):
+    """On foot from the field you're in to the red cannon, which every way to Robo Bear starts with. False: reset."""
+    from . import chain
+    from .game import TO_HIVE
+
+    def at_hive():
+        g.at_home, g.yaw = False, 0
+        if g.tilted:
+            g.tap("pgdn", g.tilted)
+            g.tilted = 0
+        return True
+    if route.startswith("cannon") and chain.on(g) and getattr(g, "at_home", False):
+        return at_hive()  # already by the hives (converted there, or died)
+    if not (route.startswith("cannon") and chain.on(g)):
+        return False
+    if g.on_pad() and g.died_home():
+        return at_hive()  # on your hive pad already
+    if not getattr(g, "at", None):
+        return False
+    if (g.backpack() or 0) >= chain.FULL:
+        return empty_on_foot(g, ctl) and at_hive()
+    ctl.where("Walking back to the red cannon")
+    field = chain.in_field(g.at, g.place)
+    g.patience = 40  # no clock runs between rounds
+    try:
+        if chain.way(g.at, chain.CANNON, g.speed(), g.place, chain.flies(g)):
+            return chain.to_cannon(g, route)
+        if field in TO_HIVE and g.walk_home(field, may_reset=False):  # Coconut and Pepper: home by their own way
+            return at_hive()
+        return False
+    finally:
+        g.patience = 0
+
+
+def _go(g, ctl, what, route, arrived, tries, fresh=False):
+    """From anywhere on the map: walk to the cannon, or reset (that puts you on your hive pad), take the way, and only
+    call it done once the game's own prompt says you're there. A miss (other players, lag, a bee in the way) is reset and
+    taken again. True when there."""
     base = float(ctl.cfg("paths.gliderAt", GLIDER_AT) or GLIDER_AT)
     own = plan.own_path(what)  # settings/paths/<what>.txt replaces the built-in way
     looked = False
@@ -1769,10 +1932,13 @@ def _go(g, ctl, what, route, arrived, tries):
         ctl.status(f"Going to {what} (try {n + 1})")
         t0 = time.time()
         try:
-            g.reset()
+            if n or fresh or not back_to_cannon(g, ctl, own or route):
+                g.reset()
             g.run_path(own or way(route, delay), glide=False)  # only the cannon flight glides
             if arrived(g, ctl):
                 last_way.update(tries=n + 1, delay=delay, secs=time.time() - t0)
+                arrive(g, SPOTS[what])
+                ctl.where(f"At {what} (its prompt is showing)")
                 return True
             ctl.log(f"{what}: its prompt didn't show (try {n + 1} of {tries})", "warn")
             g.save_miss(what)
@@ -1799,13 +1965,28 @@ def _at_robo(g):
 
 def go_robo(g, ctl, tries=5, fresh=False):
     """To Robo Bear from anywhere. Already beside him: stay, unless fresh (the path test wants the whole way)."""
-    if not fresh and _at_robo(g):
+    if not fresh and (_at_robo(g) or _down_from_shop(g)):
+        arrive(g, SPOTS["Robo Bear"])
+        ctl.where("At Robo Bear (his prompt is showing)")
         return True
-    return _go(g, ctl, "Robo Bear", TO_ROBO, _find_pad, tries)
+    return _go(g, ctl, "Robo Bear", TO_ROBO, _find_pad, tries, fresh)
 
 
-def go_shop(g, ctl, tries=5):
-    return _go(g, ctl, "Drive Shop", TO_DRIVES, _find_shop, tries)
+def _down_from_shop(g):
+    """The drive shop is on the block right behind Robo Bear: step off it towards him, looking for his prompt."""
+    from . import chain
+    if not (chain.on(g) and getattr(g, "at", None) and g.place == SPOTS["Drive Shop"]):
+        return False
+    for key, n in (("s", 7), ("d", 4), ("a", 9), ("w", 3)):
+        for _ in range(n):
+            if _at_robo(g):
+                return True
+            g.run_path(f"w 1 {key}", glide=False)
+    return _at_robo(g)
+
+
+def go_shop(g, ctl, tries=5, fresh=False):
+    return _go(g, ctl, "Drive Shop", TO_DRIVES, _find_shop, tries, fresh)
 
 
 def _find_pad(g, ctl):

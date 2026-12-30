@@ -1,20 +1,23 @@
 """The real challenge code against a simulated game: menus, panel, inventory, drive shop and the round clock."""
+import types
+
 import pytest
 
 from tests import fakes
 
 win = fakes.install()
-from hivemind import game, optimize, rbc, reconnect, scan, tasks  # noqa: E402
-from robo import control, plan  # noqa: E402
+from hivemind import chain, game, optimize, rbc, reconnect, scan, tasks  # noqa: E402
+from robo import control, plan, ways  # noqa: E402
 
 
 class World:
     """What the game would do, reduced to what the macro can see and press."""
 
-    def __init__(self, items, cogs=0, digital_offered=0, offers=(), goo=False, honey=True, miss=0, slow=False, lose_at=None, quit_misses=0):
+    def __init__(self, items, cogs=0, digital_offered=0, offers=(), goo=False, honey=True, miss=0, slow=False, lose_at=None, quit_misses=0, above=(), stray=0):
         self.items, self.cogs, self.digital_offered, self.offers = dict(items), cogs, digital_offered, offers
         self.goo, self.honey, self.miss, self.slow = goo, honey, miss, slow
-        self.lose_at, self.quit_misses = lose_at, quit_misses
+        self.lose_at, self.quit_misses, self.above, self.stray = lose_at, quit_misses, above, stray
+        self.looks = self.walks = 0
         self.round, self.menu, self.panel, self.where, self.shop_at = 0, None, None, "hive", None
         self.passes, self.upgrades, self.used, self.bought, self.fields, self.digital = 0, [], [], [], [], False
         self.life = set()  # drive colours used since the last reset
@@ -29,6 +32,9 @@ class World:
 
 class FakeGame:
     w, h, tilted, at_home, moved = 1920, 1009, 0, False, True
+    at, place, walked, yaw, patience, resets, lives = None, None, 0.0, 0, 0, 0, 0
+    _count = lambda self: None
+    speed = lambda self: 32.0
 
     def __init__(self, ctl, world, clock):
         self.ctl, self.W, self.clock_ = ctl, world, clock
@@ -37,6 +43,7 @@ class FakeGame:
         pass
 
     def reset(self, convert=True):
+        self.at, self.resets, self.lives = None, self.resets + 1, self.lives + 1
         self.W.where, self.W.life = "hive", set()
         self.clock_.sleep(8)
 
@@ -53,8 +60,11 @@ class FakeGame:
 
     def goto_field(self, field):
         self.run_path("w 1 w")
+        if self.W.where == "robo":
+            self.reset()  # as the real one: no way from there was taught
         self.W.fields.append(field)
         self.W.where = field
+        chain.arrive(self, f"field:{field}")
         self.clock_.sleep(15)
 
     def gather(self, slot):
@@ -92,6 +102,23 @@ def play(monkeypatch, tmp_path):
         monkeypatch.setattr(tasks, "TIMERS", tmp_path / "timers.json")
         monkeypatch.setattr(plan, "OWN_PATHS", tmp_path)
         monkeypatch.setattr(scan, "account_file", lambda: tmp_path / "none.json")
+        monkeypatch.setattr(chain, "_file", lambda: tmp_path / "chain.json")
+        monkeypatch.setattr(ways, "FILE", tmp_path / "ways.json")
+        looks = iter(world.above)  # what the look from above says, one after the other; then always yes
+
+        def look(g, field, reach=12):
+            W.looks += 1
+            return next(looks, True)
+
+        def to_cannon(g, route):
+            assert W.where not in ("robo", "shop", "lost"), "walked to the cannon from a place the map has no way from"
+            W.walks += 1
+            W.where, g.at = "hive", None
+            clock.sleep(20)
+            return True
+        monkeypatch.setattr(chain, "look", look)
+        monkeypatch.setattr(chain, "turn", lambda g, yaw: None)
+        monkeypatch.setattr(chain, "to_cannon", to_cannon)
         for m in (rbc, tasks):
             monkeypatch.setattr(m, "time", clock)
         W = world
@@ -124,7 +151,7 @@ def play(monkeypatch, tmp_path):
                     W.left.remove((n, c))
                     W.upgrades.append((W.round, n))
             elif kind == "start":
-                W.menu, W.panel, W.where = None, clock.time(), "hive"
+                W.menu, W.panel = None, clock.time()
 
         def panel(img=None):
             if W.panel is None:
@@ -144,7 +171,7 @@ def play(monkeypatch, tmp_path):
             gone = clock.time() - W.panel
             t = "Collect 50,000 Goo." if W.goo else "Collect 60,000 Blue Pollen."
             return {"round": W.round, "left": int(300 - gone), "cogs": W.cogs, "quit": ("quit", 0),
-                    "objectives": [dict(rbc.objective(t), done=min(0.99, gone / (600 if W.slow else 121)))]}
+                    "objectives": [dict(rbc.objective(t), done=0.1 if W.stray else min(0.99, gone / (600 if W.slow else 121)))]}
 
         def open_round(_, __, may_spend):
             assert W.where == "robo", "talked to Robo Bear without being there"
@@ -198,7 +225,7 @@ def play(monkeypatch, tmp_path):
                              read_panel=read_panel, open_round=open_round, _rows_now=rows, goals=lambda a: [],
                              _open_inventory=lambda *a: (161, 889), digital_active=lambda _: W.digital,
                              cogs_owned=lambda *a: W.cogs, _shop_item=shop_item, _keep=lambda *a: None,
-                             keep_amulet=lambda *a: False, sprinkler_near=lambda _: True,
+                             keep_amulet=lambda *a: False, sprinkler_near=lambda _: not W.stray,
                              claim=lambda *a: {"rounds": W.round - 1} if W.over else False,
                              quit_run=quit_run, see_crab=lambda _: False).items():
             put(name, fn)
@@ -209,7 +236,7 @@ def play(monkeypatch, tmp_path):
         rbc.np.asarray, keep = rbc.np.asarray, rbc.np.asarray
         monkeypatch.setattr(rbc.np, "asarray", lambda a, *x, **k: keep([0]) if isinstance(a, World) else keep(a, *x, **k))
         r = rbc.run(g, ctl, 1)
-        r["logs"] = logs
+        r["logs"], r["resets"] = logs, g.resets
         return r
     return run
 
@@ -388,6 +415,8 @@ class Map:
 
     e_key = lambda self: self.where in ("robo", "shop", "Polar Bear")
     prompt_text = lambda self: {"robo": "Talk to Robo Bear", "shop": "Open Shop"}.get(self.where, "Talk to Polar Bear")
+    at = None
+    _count = lambda self: None
     save_miss = lambda self, what: None
 
 
@@ -396,6 +425,7 @@ def trip(monkeypatch, tmp_path):
     monkeypatch.setattr(control, "SETTINGS", tmp_path)
     monkeypatch.setattr(plan, "OWN_PATHS", tmp_path)
     monkeypatch.setattr(rbc, "menu_up", lambda g: False)
+    monkeypatch.setattr(chain, "_file", lambda: tmp_path / "chain.json")
     monkeypatch.setattr(reconnect, "disconnected", lambda g: False)
     monkeypatch.setattr(reconnect, "rejoin", lambda g, ctl: True)
 
@@ -407,6 +437,7 @@ def trip(monkeypatch, tmp_path):
 
 
 def back(m, ctl):
+    m.ctl = ctl
     return control._online(m, ctl, lambda: rbc.go_robo(m, ctl))
 
 
@@ -444,3 +475,242 @@ def test_a_disconnect_never_spends_more_passes_than_allowed(trip, monkeypatch):
     monkeypatch.setattr(rbc, "run", run)
     control.challenge(Map("hive"), trip)
     assert asked == [1, 0]
+
+
+# ------------------------------------------------------------------ no resets, the position check, the sprinkler
+def test_goes_back_to_robo_bear_on_foot_between_rounds(play):
+    W = World({})
+    r = play(W, stopRound=3)
+    assert r["round"] == 3 and W.walks == 3, text(r)
+    # one for the first trip to him, and one a round to leave him: no way from there has been taught
+    assert r["resets"] == 1 + 3
+
+
+def test_a_full_bag_is_carried_home_not_reset(play, monkeypatch):
+    bag, trips = [80], []
+
+    def walk_home(self, field, may_reset=True):
+        trips.append(field)
+        self.W.where, self.at_home, self.at = "hive", True, None
+        return True
+    monkeypatch.setattr(FakeGame, "backpack", lambda self: bag[0])
+    monkeypatch.setattr(FakeGame, "walk_home", walk_home, raising=False)
+    r = play(World({}), stopRound=2)
+    assert r["ok"] and trips == ["Pine Tree"] * 2 and r["resets"] == 1 + 2, text(r)
+
+
+def test_a_drive_only_needs_a_reset_after_one_was_used():
+    ctl = types.SimpleNamespace(cfg=lambda k, d=None: d)
+    g = types.SimpleNamespace(at=(-337, -185), backpack=lambda: 10, ctl=ctl, lives=4)
+    assert rbc.straight_on(g, ctl, {}, True) and rbc.straight_on(g, ctl, {"drive_life": 3}, True)
+    assert not rbc.straight_on(g, ctl, {"drive_life": 4}, True)
+
+
+def test_a_taught_way_leaves_robo_bear_without_a_reset(play, monkeypatch):
+    g = types.SimpleNamespace(at=(-633, 60), backpack=lambda: 10, ctl=types.SimpleNamespace(cfg=lambda k, d=None: d))
+    assert rbc.straight_on(g, g.ctl, {}, False)
+    g.at = None
+    assert not rbc.straight_on(g, g.ctl, {}, False)
+
+
+def test_no_sign_of_the_field_is_looked_into(play, monkeypatch):
+    W = World({}, slow=True, stray=1, above=(True, False))  # arrives; later nothing shows it's there, and the look says no
+    r = play(W, stopRound=1)
+    assert "no sign of Pine Tree" in text(r) and "This isn't Pine Tree: going there again" in text(r), text(r)
+    assert len(W.fields) >= 2
+
+
+def sprinkler_game(kind, says=(), seen=True):
+    clock, keys, walked, says = fakes.Clock(), [], [], iter(says)
+    ctl = control.Control(control.json.loads(control.json.dumps(control.DEFAULTS)), lambda *a: keys.append(a[0]))
+    ctl.data["settings"].update(sprinkler=kind, sprinklerKey=2)
+    ctl.sleep = clock.sleep
+    g = game.Game(ctl)
+    g.tap = lambda k, n=1: keys.append(k)
+    g.walk = lambda n, ks, **k: walked.append((n, *ks))
+    g._sprinkler_refused = lambda: next(says, None)
+    return g, keys, walked
+
+
+def test_every_sprinkler_is_placed(monkeypatch, tmp_path):
+    monkeypatch.setattr(control, "SETTINGS", tmp_path)
+    monkeypatch.setattr(rbc, "sprinkler_near", lambda g: True)
+    for kind, n in (("Supreme", 1), ("Basic", 1), ("Silver", 2), ("Golden", 3), ("Diamond", 4), ("None", 0)):
+        g, keys, walked = sprinkler_game(kind)
+        g.place_sprinkler()
+        assert keys == ["2"] * n, kind
+        where = {k: sum(w[0] for w in walked if w[1] == k) for k in "wasd"}
+        assert where["w"] == where["s"] and where["a"] == where["d"], kind  # back where it began
+
+
+def test_a_sprinkler_that_doesnt_show_is_placed_again_and_a_refusal_means_the_wrong_place(monkeypatch, tmp_path):
+    monkeypatch.setattr(control, "SETTINGS", tmp_path)
+    monkeypatch.setattr(rbc, "sprinkler_near", lambda g: False)
+    g, keys, _ = sprinkler_game("Supreme")
+    g.place_sprinkler()
+    assert keys[:3] == ["2"] * 3 and "can't see a Supreme sprinkler" in keys[3]
+    g, keys, _ = sprinkler_game("Basic", says=["field"])
+    with pytest.raises(game.Lost):
+        g.place_sprinkler()
+
+
+def test_a_missed_path_saves_a_picture(monkeypatch, tmp_path):
+    import numpy as np
+    monkeypatch.setattr(control, "SETTINGS", tmp_path)
+    monkeypatch.setattr(game, "APP_FOLDER", tmp_path)
+    logs = []
+    g = game.Game(control.Control(control.json.loads(control.json.dumps(control.DEFAULTS)), lambda *a: logs.append(a)))
+    g.w, g.h, g.shot = 40, 30, lambda *a, **k: np.zeros((30, 40, 3))
+    g.save_miss("Robo Bear")
+    assert not logs and list(tmp_path.rglob("*_Robo_Bear.jpg"))
+
+
+# ------------------------------------------------------------------ taught ways
+def test_a_recording_becomes_a_path():
+    ev = [(0.0, "down", "s", 32), (1.0, "down", "space", 32), (1.1, "up", "space", 32), (2.0, "up", "s", 32),
+          (2.5, "down", ".", 32), (2.6, "up", ".", 32), (3.0, "down", "d", 32), (4.0, "up", "d", 32)]
+    assert ways.to_path(ev).splitlines() == [
+        "down s", "go 8.00", "down space", "go 0.80", "up space", "go 7.20", "up s", "wait 0.500", "rot r 1", "wait 0.100",
+        "wait 0.400", "down d", "go 8.00", "up d"]
+
+
+def test_taught_ways_are_on_the_map_and_reach_other_fields(monkeypatch, tmp_path):
+    monkeypatch.setattr(ways, "FILE", tmp_path / "paths" / "ways.json")
+    monkeypatch.setattr(chain, "_file", lambda: tmp_path / "chain.json")
+    bear = chain.PLACES[ways.BEAR][:2]
+    assert ways.install() == [] and chain.way(bear, "field:Rose", 32, ways.BEAR) is None
+    ways.save({"Rose": {"path": "down s\ngo 70\nup s", "secs": 9, "down": [-320, 119]}})
+    ways.install()
+    secs, links = chain.way(bear, "field:Rose", 32, ways.BEAR)
+    assert secs == 9 and len(links) == 1
+    assert chain.way(bear, "field:Sunflower", 32, ways.BEAR)[0] < 20  # by way of Rose
+    ways.forget("Rose")
+    assert chain.way(bear, "field:Rose", 32, ways.BEAR) is None
+
+
+@pytest.mark.parametrize("right", [True, False])
+def test_teaching_keeps_only_a_way_that_works(monkeypatch, tmp_path, right):
+    monkeypatch.setattr(ways, "FILE", tmp_path / "paths" / "ways.json")
+    monkeypatch.setattr(chain, "_file", lambda: tmp_path / "chain.json")
+    monkeypatch.setattr(control, "SETTINGS", tmp_path)
+    clock = fakes.Clock()
+    monkeypatch.setattr(ways, "time", clock)
+    ctl = control.Control(control.json.loads(control.json.dumps(control.DEFAULTS)), lambda *a: None, lambda *a: None)
+    ctl.sleep = clock.sleep
+    g = types.SimpleNamespace(yaw=2, speed=lambda: 32.0, at=None, _count=None, ctl=ctl, tap=lambda *a: None)
+    monkeypatch.setattr(rbc, "go_robo", lambda *a, **k: True)
+    monkeypatch.setattr(chain, "look", lambda g, field, reach=12: True)
+    monkeypatch.setattr(chain, "go", lambda g, place: right)
+    t0 = clock.t
+    assert ways.teach(g, ctl, "Rose", lambda k: k == "s" and 2 < clock.t - t0 < 8, lambda: False) is right
+    assert list(ways.load()) == (["Rose"] if right else [])
+    if right:
+        assert ways.load()["Rose"]["path"].startswith("down s\ngo 4")
+    ways.forget("Rose")
+
+
+# ------------------------------------------------------------------ the real map and walking code, with keys recorded
+@pytest.fixture
+def walker(monkeypatch, tmp_path):
+    clock = fakes.Clock()
+    monkeypatch.setattr(game, "time", clock)
+    monkeypatch.setattr(chain, "time", clock)
+    monkeypatch.setattr(control, "SETTINGS", tmp_path)
+    monkeypatch.setattr(chain, "_file", lambda: tmp_path / "chain.json")
+    monkeypatch.setattr(ways, "FILE", tmp_path / "paths" / "ways.json")
+    monkeypatch.setattr(chain, "look", lambda g, field, reach=12: setattr(g, "walked", 0.0) or True)
+    from hivemind import quests
+    monkeypatch.setattr(quests, "talk", lambda *a, **k: False)
+    ctl = control.Control(control.json.loads(control.json.dumps(control.DEFAULTS)), lambda *a: None, lambda *a: None)
+    ctl.sleep = clock.sleep
+    ctl.data["settings"]["beeCount"] = 35
+    g = game.Game(ctl)
+    ctl.game = g
+    g.clock = clock.time
+    for name, v in dict(speed=32.0, _v=32.0, on_pad=False, backpack=10, leave_shop=False, close_menus=False, close_chat=None, focus=None,
+                        shift_lock=None, bag_sample=None, skip=None, find_prompt=True, haste=0, glides=False, keydelay=0.02,
+                        _ground=None).items():
+        setattr(g, name, v if name == "_v" else (lambda *a, _v=v, **k: _v))
+    g.reset = lambda *a, **k: pytest.fail("it reset")
+    yield g, ctl, clock
+    win.moving = None
+
+
+@pytest.mark.parametrize("field", [f for f in chain.FIELDS if f not in ("Coconut", "Pepper")])
+def test_the_real_walk_from_every_field_to_the_cannon(walker, field):
+    g, ctl, clock = walker
+    chain.arrive(g, f"field:{field}")
+    g.yaw, t0 = 0, clock.t
+    assert rbc.back_to_cannon(g, ctl, rbc.TO_ROBO), field
+    at, want = g.at, chain.PLACES[chain.CANNON]
+    assert max(abs(at[0] - want[0]), abs(at[1] - want[1])) < 8 and g.yaw == 0 and g.by_cannon
+    assert clock.t - t0 < 60 and not win.held & set("wasd")
+
+
+def test_the_real_walk_from_robo_bear_by_a_taught_way(walker):
+    g, ctl, _ = walker
+    chain.arrive(g, ways.BEAR)
+    g.yaw = 2
+    assert not chain.go(g, "field:Rose", game.TO_FIELD["Rose"])  # nothing taught: the usual way, with a reset
+    ways.save({"Rose": {"path": "down s\ngo 70\nup s", "secs": 9, "down": [-320, 119]}})
+    ways.install()
+    try:
+        chain.arrive(g, ways.BEAR)
+        g.yaw, g.patience = 2, 8
+        assert chain.go(g, "field:Rose", game.TO_FIELD["Rose"]) and chain.in_field(g.at) == "Rose"
+        assert g.yaw == chain.path_turns(game.TO_FIELD["Rose"]) % 8
+    finally:
+        ways.forget("Rose")
+
+
+def test_the_real_walk_down_from_the_drive_shop(walker, monkeypatch):
+    g, ctl, _ = walker
+    chain.arrive(g, rbc.SPOTS["Drive Shop"])
+    g.yaw = 2
+    bear = chain.PLACES[ways.BEAR]
+    near = lambda g: abs(g.at[0] - bear[0]) < 8 and abs(g.at[1] - bear[1]) < 14
+    monkeypatch.setattr(rbc, "_at_robo", near)
+    assert rbc.go_robo(g, ctl) and g.place == ways.BEAR
+
+
+# ------------------------------------------------------------------ hive combos
+def bee(name, gifted=False):
+    return {"name": name + " Bee", "level": 5, "gifted": gifted, "at": (0, 0)}
+
+
+def test_combo_bees_go_first_and_it_can_be_switched_off():
+    have = ["Puppy Bee", "Tadpole Bee"]
+    menu = [bee("Precise"), bee("Baby"), bee("Bear")]  # Puppy + Tadpole + Baby = The Infants, all of them gifted
+    assert rbc.combo_bonus(bee("Baby", True), have)[1:] != ("The Infants", 3, 3)  # the first two weren't gifted: it isn't complete
+    menu[1] = bee("Baby", True)
+    assert rbc.pick_bee(menu, have, combos=True, gifted=have)["name"] == "Baby Bee"
+    assert rbc.pick_bee(menu, have)["name"] == "Precise Bee"
+    assert rbc.combo_bonus(menu[1], have, have)[1:] == ("The Infants", 3, 3)
+    plain = [bee("Precise"), bee("Bumble"), bee("Bear")]  # Bumble + Frosty + Ninja = Snowball Fighters, any of them
+    assert rbc.pick_bee(plain, ["Frosty Bee", "Ninja Bee"], combos=True)["name"] == "Bumble Bee"
+    assert rbc.pick_bee(menu + [bee("Digital")], have, combos=True)["name"] == "Digital Bee"  # the drives go onto it
+
+
+def test_combos_that_halve_a_boost_are_left_out():
+    have = ["Rad Bee", "Hasty Bee"]
+    assert rbc.combo_bonus(bee("Cool", True), have, have)[1] != "The Accelerators"
+
+
+def test_combos_that_cant_be_finished_or_need_a_gifted_bee():
+    assert rbc.combo_bonus(bee("Rad"), [], left=0) == (0, "", 0, 0)  # no combo is one bee
+    c = next(c for c in rbc_combos() if not c["mutation"] and sum(b[1] for b in c["bees"]) and len({b[0] for b in c["bees"]}) == len(c["bees"]))
+    last = next(b for b in c["bees"] if b[1])
+    have = [b[0] + " Bee" for b in c["bees"] if b is not last]
+    assert rbc.combo_bonus(bee(last[0], True), have, have, left=0)[2] >= 3
+    assert rbc.combo_bonus(bee(last[0], False), have, have, left=0)[1] != c["name"]
+
+
+def rbc_combos():
+    from hivemind import combos
+    return combos.combos()
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_the_combo_switch_reaches_the_challenge(play, on):
+    r = play(World({}), stopRound=3, hiveCombos=on)
+    assert ("hive combo" in text(r)) is on, text(r)

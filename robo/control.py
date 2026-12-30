@@ -12,16 +12,16 @@ FILE = SETTINGS / "robo.json"
 
 DEFAULTS = {
     "settings": {"hiveSlot": 3, "moveSpeed": 28, "beeCount": 35, "keyDelay": 20, "glider": "Glider", "hiveType": "Blue",
-                 "moveMethod": "Cannon", "glideStraights": True, "chainEvents": False,  # every way from a fresh reset
+                 "moveMethod": "Cannon", "glideStraights": True, "sprinkler": "Supreme", "sprinklerKey": 1,
                  "amuletKeepOld": True, "privateServer": "", "autoReconnect": True, "publicFallback": True,
                  "joinMethod": "Deeplink"},
-    "rbc": {"passes": 1, "endAtRound": True, "stopRound": 9, "gooQuests": True,
+    "rbc": {"passes": 1, "endAtRound": True, "stopRound": 9, "gooQuests": True, "hiveCombos": True,
             "upgradeMode": "pick", "upgrades": ["Multithread", "Credit", "Botnet", "Stack Overflow", "Optimize"],
             "cogsForUpgrades": 15,
             "buyDrives": True, "drives": {"White": {"on": True, "max": 0}, "Red": {"on": True, "max": 0},
                                           "Blue": {"on": False, "max": 0}, "Glitched": {"on": False, "max": 0}},
             "drivesOnlyDigital": True, "materials": []},
-    "paths": {"gliderAt": 0.66},
+    "paths": {"gliderAt": 0.66, "noReset": True, "check": True},
     "hotkeys": {"start": "F3", "pause": "F4", "stop": "F5"},
 }
 
@@ -49,8 +49,8 @@ def save(cfg):
 
 
 class Control:
-    def __init__(self, cfg, on_log=print, on_status=print):
-        self.data, self.on_log, self.on_status = cfg, on_log, on_status
+    def __init__(self, cfg, on_log=print, on_status=print, on_where=lambda t: None):
+        self.data, self.on_log, self.on_status, self.where = cfg, on_log, on_status, on_where
         self.stop_ev, self.run_ev = threading.Event(), threading.Event()
         self.run_ev.set()
         self.paused_total, self.thread = 0.0, None
@@ -181,12 +181,23 @@ def challenge(g, ctl):
     """Challenge after challenge until the Robo Passes you allowed are used. A lost connection is rejoined, and an
     unfinished challenge is carried on; the passes already used still count."""
     from hivemind import rbc
+    from robo import ways
+    ways.install()
     allowed = max(0, int(ctl.cfg("rbc.passes", 1) or 0))
     ctl.spent = 0
     while True:
         r = _online(g, ctl, lambda: rbc.run(g, ctl, min(1, max(0, allowed - ctl.spent))))
         if ctl.spent >= allowed or not r["ok"]:
             return r
+
+
+def teach(field):
+    """The job behind "Teach it": record your way from Robo Bear to this field."""
+    def job(g, ctl):
+        from robo import ways
+        ways.install()
+        ways.teach(g, ctl, field)
+    return job
 
 
 def test_ways(g, ctl, goal=10, most=30):
@@ -203,7 +214,7 @@ def test_ways(g, ctl, goal=10, most=30):
         row = best = total = 0
         while row < goal and total < most:
             ctl.data["paths"]["gliderAt"] = d
-            ok = go(g, ctl, tries=1, **({"fresh": True} if what == "Robo Bear" else {}))
+            ok = go(g, ctl, tries=1, fresh=True)
             total += 1
             seen[d][0] += ok
             seen[d][1] += 1
