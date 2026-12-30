@@ -34,6 +34,8 @@ class FakeGame:
     w, h, tilted, at_home, moved = 1920, 1009, 0, False, True
     at, place, walked, yaw, patience, resets, lives = None, None, 0.0, 0, 0, 0, 0
     _count = lambda self: None
+    _where = lambda self, ago=0.0: (0.0, 0.0)
+    route_slot = lambda self: 3
     speed = lambda self: 32.0
 
     def __init__(self, ctl, world, clock):
@@ -636,6 +638,7 @@ def walker(monkeypatch, tmp_path):
     monkeypatch.setattr(chain, "look", lambda g, field, reach=12: setattr(g, "walked", 0.0) or True)
     from hivemind import quests
     monkeypatch.setattr(quests, "talk", lambda *a, **k: False)
+    ways.install()  # (nothing left over from another test)
     ctl = control.Control(control.json.loads(control.json.dumps(control.DEFAULTS)), lambda *a: None, lambda *a: None)
     ctl.sleep = clock.sleep
     ctl.data["settings"]["beeCount"] = 35
@@ -1054,3 +1057,197 @@ def test_a_round_that_ends_on_the_way_keeps_the_place_only_on_foot(walker, path,
     with pytest.raises(rbc.RoundOver):
         g.run_path(path)
     assert bool(g.at) is known and not win.held
+
+
+# ------------------------------------------------------------------ Mechsquitos, tokens and the other ways
+from hivemind import lookout, mechs, seek  # noqa: E402
+from robo import routes  # noqa: E402
+
+
+def picture(spots, extra=()):
+    """A field with Mechsquitos drawn as the game shows them: dark body, red eyes, lime-green gear."""
+    import numpy as np
+    from PIL import Image, ImageDraw
+    im = Image.new("RGB", (1920, 1009), (45, 130, 60))
+    d = ImageDraw.Draw(im)
+    for x in range(20, 1920, 60):
+        d.ellipse((x, 500, x + 12, 512), fill=(235, 30, 30))  # red flowers
+    d.rectangle((900, 100, 1100, 112), fill=(31, 231, 68))  # a health bar
+    for x, y in spots:
+        d.ellipse((x + 10, y - 10, x + 50, y + 40), fill=(115, 250, 35))
+        d.ellipse((x - 8, y - 14, x + 26, y + 18), fill=(52, 46, 48))
+        d.ellipse((x - 8, y - 6, x + 4, y + 8), fill=(250, 2, 1))
+    for shape, box, colour in extra:
+        getattr(d, shape)(box, fill=colour)
+    return np.asarray(im)
+
+
+def test_mechsquitos_are_found_and_nothing_else():
+    at = [(500, 300), (1300, 640)]
+    found = sorted(mechs.find(picture(at)))
+    assert len(found) == 2 and all(abs(f[0] - a[0]) < 15 and abs(f[1] - a[1]) < 15 for f, a in zip(found, at)), found
+    assert mechs.find(picture([])) == []
+    cogmower = [("ellipse", (600, 300, 700, 400), (215, 215, 220)), ("rectangle", (590, 330, 612, 352), (250, 5, 5))]
+    assert mechs.find(picture([], cogmower)) == []
+
+
+def test_the_reset_camera_puts_the_middle_under_you():
+    x, y = mechs.flat(960, 504, 1920, 1009, 0)
+    assert abs(y) < 0.01 and 0 < x < 0.6
+    assert mechs.flat(1500, 504, 1920, 1009)[0] > 3 and mechs.flat(960, 800, 1920, 1009)[1] > 2 > -2 > mechs.flat(960, 250, 1920, 1009)[1]
+    assert mechs.flat(960, 0, 1920, 1009) is None or mechs.flat(960, 0, 1920, 1009)[1] < -20
+
+
+def dodger(at, still=True, room=(8, 8)):
+    d = mechs.Dodger(room)
+    for i in range(8):
+        d.seen.append((100 + i * 0.12, [(at[0] + (0 if still else i * 0.8), at[1])]))
+    return d
+
+
+def test_it_steps_aside_only_from_one_that_aims_along_your_way():
+    now = 100.9
+    assert dodger((0, -10)).step(["w"], (0, 0), (0, 0), now) in "ad"  # walking at it
+    assert dodger((0, -10)).step([], (0, 0), (0, 0), now) in "ad"  # standing
+    assert dodger((0, -10)).step(["a"], (0, 0), (0, 0), now) is None  # across its line already
+    assert dodger((0, -10), still=False).step(["w"], (0, 0), (0, 0), now) is None  # it's still flying about
+    assert dodger((0, -10)).step(["w"], (7, 0), (0, 0), now) == "a"  # not out of the field
+    d = dodger((0, -10))
+    first = d.step(["w"], (0, 0), (0, 0), now)
+    d.did(first, 3.5, now)
+    assert d.step(["w"], (0, 0), (0, 0), now) is None  # one step at a time
+    assert d.step(["w"], (0, 0), (0, 0), now + 0.3 - 0.3 + mechs.REST + 0.01) is None  # (nothing seen since)
+
+
+@pytest.fixture
+def arena(walker, monkeypatch):
+    """The real walking code against a Mechsquito that hangs still, aims and shoots at where you are at that moment."""
+    g, ctl, clock = walker
+    for m in (mechs, lookout, seek):
+        monkeypatch.setattr(m, "time", clock)
+    g._bag_full, g.tilted, g.w, g.h = None, 0, 1920, 1009
+    A = types.SimpleNamespace(g=g, clock=clock, mech=(0.0, -12.0), shots=[], hits=0, fired=0, next=clock.t + 2.0, looked=0.0, L=None)
+    A.world = lambda: g._where()
+    nap = ctl.sleep
+
+    def sleep(s):
+        for _ in range(max(1, round(s / 0.02))):
+            nap(min(s, 0.02))
+            now, me = clock.t, g._where()
+            if now >= A.next:
+                A.next, A.fired = now + 2.0, A.fired + 1
+                A.shots.append((now + math.dist(me, A.mech) / 15, me))
+            for s_ in [x for x in A.shots if x[0] <= now]:
+                A.hits += math.dist(me, s_[1]) < 1.2  # its blast
+                A.shots.remove(s_)
+            if A.L and now - A.looked >= 0.12:
+                A.looked = now
+                p = (A.mech[0] - me[0], A.mech[1] - me[1])
+                A.L.dodger.look(types.SimpleNamespace(shape=(1009, 1920)), me, now, lambda x, y, *_: p)
+    ctl.sleep = sleep
+    monkeypatch.setattr(mechs, "find", lambda img: [(0, 0)])
+    return A
+
+
+import math  # noqa: E402
+
+
+def run_legs(A, secs):
+    """Short legs toward the Mechsquito and back, as a narrow field has them, with a stop to place something now and then."""
+    g, end = A.g, A.clock.t + secs
+    while A.clock.t < end:
+        for keys, n in ((["w"], 5), (["s"], 5)):
+            left = n
+            while left >= 0.3:
+                g._leg_stop = (lambda: A.L.wants(keys)) if A.L else None
+                left -= g.walk(left, keys, interruptible=True) or 0
+                if A.L and left >= 0.3:
+                    A.L.act(keys)
+            g._leg_stop = None
+        if A.L:
+            A.L.back()
+            A.L.begin()
+
+
+def test_dodging_makes_shots_miss(arena):
+    A = arena
+    A.mech = (0.0, -9.0)
+    A.g.walk(0.5, ["s"])
+    run_legs(A, 60)
+    without, fired = A.hits, A.fired
+    A.hits = A.fired = 0
+    A.L = lookout.Lookout(A.g, A.g.ctl, "Blue", (8, 8), True)
+    run_legs(A, 60)
+    print("hit without:", without, "of", fired, "with:", A.hits, "of", A.fired)
+    assert without >= 5 and A.hits <= without / 2 and A.L.dodger.count > 5
+    assert max(map(abs, A.L._pos(A.g._where()))) < 8 and not win.held
+
+
+def test_tokens_are_fetched_in_order_and_it_goes_back(arena):
+    A = arena
+    A.mech = (50.0, 50.0)
+    g = A.g
+    L = lookout.Lookout(g, g.ctl, "Blue", (8, 8), False, model=lambda img: [])
+    me = g._where()
+    tokens = {"Haste": [me[0] + 2, me[1]], "Smile": [me[0] - 4, me[1] - 3], "Rage": [me[0], me[1] + 2], "Token Link": [me[0] + 20, me[1]]}
+    order, nap = [], g.ctl.sleep
+
+    def sleep(s):
+        nap(s)
+        at, now = g._where(), A.clock.t
+        for n in [n for n, p in tokens.items() if n != "Rage" and math.dist(p, at) < 1]:
+            order.append(n)
+            del tokens[n]
+        L.seeker.look([(n, *p) for n, p in tokens.items()], (0, 0), 1, 1, now, lambda x, y, w, h: (x, y))
+    g.ctl.sleep = sleep
+    for _ in range(4):
+        sleep(0.1)
+    assert L.wants(["w"])
+    L.act(["w"])
+    assert order == ["Smile", "Haste"], order  # Rage isn't on the blue list, and the Token Link is outside the field
+    assert math.dist(g._where(), me) < 0.6 and L.seeker.got == 2
+
+
+def test_token_names_and_boxes():
+    import numpy as np
+    assert seek.key("token_link") == seek.key("Token Link") == seek.key("TokenLink") == "tokenlink"
+    assert seek.key("Duped Focus") == seek.key("duped token") == "duped" and seek.key("Smiley") == "smile"
+    a = np.zeros((1, 6, 50), np.float32)  # v8 / v11: one column a box
+    a[0, :4, 3], a[0, 5, 3] = (100, 80, 20, 20), 0.9
+    a[0, :4, 4], a[0, 5, 4] = (102, 81, 20, 20), 0.8
+    assert [(b[0], b[5]) for b in seek.decode(a, 2)] == [(100.0, 1)]
+    b = np.array([[[90, 70, 110, 90, 0.9, 1], [0, 0, 5, 5, 0.1, 0]]], np.float32)  # v10: finished boxes
+    assert [(x[0], x[1], x[5]) for x in seek.decode(b, 2)] == [(100.0, 80.0, 1)]
+
+
+def test_without_a_model_no_token_is_chased(monkeypatch, tmp_path):
+    monkeypatch.setattr(seek, "FOLDER", tmp_path / "models")
+    monkeypatch.setattr(seek, "_model", [])
+    assert seek.load(lambda *a: pytest.fail("it said something")) is None
+
+
+def test_every_added_path_can_be_walked(walker):
+    g, ctl, _ = walker
+    known = {"w", "go", "wait", "down", "up", "tap", "rot", "jump", "ramp", "cannon"}
+    assert len(routes.book()) == 150
+    for name in routes.book():
+        for slot, bees in ((1, 10), (3, 35), (6, 50)):
+            t = routes.text(name, slot, bees)
+            assert t and {x.split()[0] for x in t.splitlines()} <= known, name
+
+
+@pytest.mark.parametrize("field", list(game.TO_FIELD))
+def test_the_other_way_ends_with_the_same_view(field):
+    for route in (game.TO_FIELD[field], game.TO_FIELD_CANNON.get(field)):
+        other = route and routes.other_way(field, route)
+        if other:
+            assert chain.path_turns(other) % 8 == chain.path_turns(route) % 8
+            assert field not in game.TO_FIELD_CANNON or other.startswith("cannon") != route.startswith("cannon")
+
+
+def test_a_missed_way_is_changed_and_changed_back(walker):
+    g, ctl, _ = walker
+    rbc.take_other_way(g, ctl, "Rose")
+    assert g.other_ways["Rose"] != game.TO_FIELD_CANNON["Rose"]
+    rbc.take_other_way(g, ctl, "Rose")
+    assert "Rose" not in g.other_ways

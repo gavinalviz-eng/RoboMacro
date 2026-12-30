@@ -5,7 +5,7 @@ from PyInstaller.utils.hooks import collect_all, collect_dynamic_libs, collect_s
 
 root = Path(SPECPATH).parent
 datas = [(str(root / "models"), "models"), (str(root / "LICENSE.md"), "."), (str(root / "NOTICE.md"), "."),
-         (str(root / "robo" / "default_ways.json"), "robo")]
+         (str(root / "robo" / "default_ways.json"), "robo"), (str(root / "robo" / "routes.json"), "robo")]
 datas += [(str(root / "hivemind" / d), f"hivemind/{d}") for d in ("data", "patterns", "templates")]
 binaries, hidden = collect_dynamic_libs("onnxruntime"), collect_submodules("hivemind", on_error="ignore") + collect_submodules("robo")
 d, b, h = collect_all("winrt")

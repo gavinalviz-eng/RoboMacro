@@ -48,6 +48,8 @@ The macro resets only when it has to. It walks from field to field, and back to 
 
 **Or show it a way yourself:** open **Travel**, pick a field and click **Teach it**. The macro goes to Robo Bear, then a green note at the top of the screen says it's your turn: go to the field with W A S D and Space, turn the camera only with the `,` and `.` keys, and stand still in the middle for 4 seconds. It checks the field, walks the way once by itself, and keeps it if that worked. Taught paths are in the `settings` folder, so they are still there after a restart. A path that misses twice in a row in a challenge is left out for three days; teach it again to use it sooner.
 
+**When a way misses,** the next try takes another one: on foot instead of by cannon, or the other way round.
+
 **Position check:** when it lands in a field it looks at the ground from above and matches it with the map. While it gathers it keeps watching for your sprinkler and for the quest going up. With no sign of either for 14 seconds it looks from above again, and goes back if it's in the wrong place. The line under the buttons shows what it sees.
 
 **Sprinkler:** pick yours and its hotbar slot in **Setup and path test**. It's placed at the start of every gather, and placed again if it doesn't show.
@@ -65,6 +67,12 @@ The ready-made orders:
 The guides name groups of bees, not all 46 one by one, so the places inside a group are a judgement call.
 
 With "Prioritize bees that are in hive combos" on (**Challenge** tab), a bee that belongs to a combo moves up, the more so the closer the combo is to complete, and a bee that completes one goes before almost everything. The top bee of your list still goes first. Combos that need a mutation are left out, because the bee menu doesn't show mutations. So are The Accelerators and Walk On The Wild Side, because they halve one of your boosts. Untick it to go by the list alone.
+
+## Mechsquitos and tokens
+
+With "Dodge Mechsquito shots" on (**Challenge** tab), the macro watches for Mechsquitos while it gathers. One that hangs still is aiming, and it shoots at the spot where you are at that moment. So when you're walking along its line of fire, the macro takes a few steps to the side, and makes up for them later. It doesn't dodge while it places a sprinkler or uses items.
+
+It can also go for the bees' tokens, the most important ones for your hive colour first. That needs a trained model that knows the tokens, and none comes with the macro. Put an `.onnx` file in `settings/models` and start again. The log then says `Tokens: using ...`.
 
 ## Between rounds and at the end
 

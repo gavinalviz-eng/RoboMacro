@@ -2517,7 +2517,7 @@ class Game:
         # Cannon flights glide (double-jump in the air), so they need a Parachute or Glider.
         cannon = (self.ctl.cfg("settings.moveMethod", "Cannon") == "Cannon" and field in TO_FIELD_CANNON
                   and self.ctl.cfg("settings.glider", "Glider") != "None") and not pause
-        route = TO_FIELD_CANNON[field] if cannon else TO_FIELD[field]
+        route = getattr(self, "other_ways", {}).get(field) or (TO_FIELD_CANNON[field] if cannon else TO_FIELD[field])
         from . import chain
         if not pause and chain.go(self, f"field:{field}", route):
             return True
@@ -2617,6 +2617,7 @@ class Game:
         route = TO_HIVE[field]
         if self.ctl.cfg("settings.glider", "Glider") != "None" and field in GLIDE_HOME:
             route = GLIDE_HOME[field]
+        route = getattr(self, "other_homes", {}).get(field) or route
         try:
             # Never hop on the way home: the routes line up on walls, doorways and portals, and a hop flies over them
             # (over Blue HQ's portal, into King Beetle's lair, onto the red cannon's platform; frames 2026-12-23). From
@@ -2977,7 +2978,9 @@ class Game:
         # ... or as it's about to walk out of the field (2026-12-23: that was twice a trip)
         self._leg_stop = lambda: self._at_edge(self._leg_keys) or (pos is not None and not getattr(self, "_chasing", False) and (
             chase and time.time() - seen[0] < 0.4 and time.time() > quiet
-            or bchase and time.time() - seen_b[0] < 0.4 and time.time() > bquiet))
+            or bchase and time.time() - seen_b[0] < 0.4 and time.time() > bquiet)) \
+            or lookout is not None and lookout.wants(self._leg_keys)
+        lookout = getattr(self, "lookout", None)  # (a Robo Bear round's: Mechsquitos and tokens)
         reads = self._read_along()
         pos, strayed = None, False  # strayed: it was really off the field, so the next loop re-aligns on its edges
         try:
@@ -3015,6 +3018,8 @@ class Game:
                             self.ctl.log(f"Field re-align: {abs(up):.1f} tiles {'up' if up > 0 else 'down'}", "info")
                 loops += 1
                 strayed = False
+                if lookout:
+                    lookout.begin()
                 if self.clock() - t0 >= max_min * 60:
                     return f"{max_min:g} minutes up"
                 stop = getattr(self.ctl, "gather_interrupt", None)
@@ -3051,6 +3056,8 @@ class Game:
                         left -= done[-1][1]
                         if self._bag_full:
                             break
+                        if lookout and left >= 0.3:
+                            lookout.act(keys)
                         if fm and anchored and self.off_field():
                             walked = self.back_into_field()
                             if walked is None:
@@ -3122,6 +3129,8 @@ class Game:
                         if not self.pollen_moving():
                             raise Lost(f"No pollen gained in {stall:g}s, probably not in {field}")
                         last_gain = self.clock()
+                if lookout and not self._bag_full:
+                    lookout.back()
                 fixed = drift and not self._bag_full and self.drift_compensate()
                 if fixed:
                     (sx, sy), _, secs = fixed

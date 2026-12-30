@@ -139,6 +139,7 @@ class App:
         self.number(f, "End after finishing round", "rbc.stopRound", 1, 99, note="Then it quits and claims the rewards")
         self.check(f, "Take goo quests (uses Gumdrops on them)", "rbc.gooQuests")
         self.check(f, "Prioritize bees that are in hive combos", "rbc.hiveCombos")
+        self.check(f, "Dodge Mechsquito shots", "rbc.dodge")
         ttk.Label(f, text="Log", style="Head.TLabel").pack(anchor="w", pady=(12, 4))
         self.logbox = tk.Text(f, bg=FIELD, fg=FG, relief="flat", height=10, wrap="word", state="disabled", highlightthickness=0,
                               font=("Segoe UI", 9), padx=10, pady=8)

@@ -24,7 +24,8 @@ import numpy as np
 from robo import plan
 from robo import bees as bee_order
 
-from . import reconnect, tasks, win
+from . import reconnect, seek, tasks, win
+from .lookout import Lookout
 
 # The owner's route (shown live, 4 of 4 on 2026-12-14): glide past Rose, hug the yellow badge building's left side
 # until the back wall, back 6.5, then left onto Robo Bear's pad. Glider at 0.66 s: the cannon carries you to the right
@@ -1094,6 +1095,13 @@ def zigzag(field):
     return ops
 
 
+def field_room(field):
+    """Tiles from a field's middle that are surely still in it: (left and right, up and down)."""
+    from .game import field_data
+    size = field_data()["sizes"].get(field) or {"len_ms": 1500, "wid_ms": 1500}
+    return tuple(max(3.0, 18 * size[k] / 4000 * 0.8) for k in ("wid_ms", "len_ms"))
+
+
 def pollen_now(g):
     """The pollen in your bag, from the top bar ("819,719/534,840,529 (+272,128/sec)"), or None when it isn't readable."""
     k0 = g.offset()
@@ -1198,6 +1206,28 @@ def in_place(g, ctl, field):
     chain.turn(g, yaw)
     ctl.where(f"In {field} (seen from above)" if ok else f"Not sure this is {field}")
     return ok
+
+
+def take_other_way(g, ctl, field, home=False):
+    """The way to `field` (or home from it) missed: next time the other one (robo/routes.py), and after another miss the
+    engine's own again."""
+    from .game import TO_FIELD, TO_FIELD_CANNON, TO_HIVE
+    from robo import routes
+    ways = g.__dict__.setdefault("other_homes" if home else "other_ways", {})
+    if ways.pop(field, None):
+        return
+    try:
+        slot, bees, v, glider = g.route_slot(), int(ctl.cfg("settings.beeCount", 35)), g.speed(), ctl.cfg("settings.glider", "Glider") != "None"
+        if home:
+            t = routes.other_home(field, TO_HIVE[field], slot, bees, v)
+        else:
+            cannon = glider and ctl.cfg("settings.moveMethod", "Cannon") == "Cannon" and field in TO_FIELD_CANNON
+            t = routes.other_way(field, TO_FIELD_CANNON[field] if cannon else TO_FIELD[field], slot, bees, v, glider)
+    except (KeyError, ValueError):
+        return
+    if t:
+        ways[field] = t
+        ctl.log(f"Taking another way {'home from' if home else 'to'} {field} next time", "info")
 
 
 def straight_on(g, ctl, state, drives, left=ROUND_SECS):
@@ -1363,10 +1393,12 @@ def _play(g, ctl, quest, state):
         stay = state.pop("want", None) and at == field and not convert  # items used mid-field: go on right here
         try:
             if convert and at:  # on foot: a reset loses the pollen (owner; 1,141,152 carried, 34,000 counted, 2026-12-16)
-                home = g.walk_home(at, may_reset=False)
+                home, step_from = g.walk_home(at, may_reset=False), at
                 at = None
                 if not home:
                     ctl.log(f"Round {state['round']}: didn't find the hive with the pollen; starting over", "warn")
+                    if step_from:
+                        take_other_way(g, ctl, step_from, home=True)
                     continue
             elif not stay and not getattr(g, "at_home", False) and not (died and g.died_home()):
                 if field == "hive" or not straight_on(g, ctl, state, (fresh or state["try_drives"]) and can_enhance(ctl, state),
@@ -1535,6 +1567,9 @@ def _play(g, ctl, quest, state):
         g.ctl = _Ctl(ctl, slot, None)
         g.bag_sample = watch
         threading.Thread(target=reader, daemon=True).start()
+        if field != "hive":
+            size = field_room(field)
+            g.lookout = Lookout(g, ctl, state["hive"], size, ctl.cfg("rbc.dodge", True), seek.load(ctl.log)).start()
         try:
             why = patrol(g) if field == "hive" else g.gather("rbc")
             ctl.log(f"Round {state['round']}: {why}", "info")
@@ -1545,6 +1580,11 @@ def _play(g, ctl, quest, state):
                 g.at, at = None, None
         finally:
             reading.clear()
+            if g.__dict__.get("lookout"):
+                g.lookout.stop()
+                if g.lookout.said():
+                    ctl.log(f"Round {state['round']}: {g.lookout.said()}", "info")
+                g.lookout = None
             g.ctl = real
             del g.bag_sample  # back to the Game's own
             died = seen["died"]
@@ -1556,6 +1596,7 @@ def _play(g, ctl, quest, state):
                 unsure[field] = unsure.get(field, 0) + 1
             if here is False and unsure[field] < 2:
                 ctl.log(f"This isn't {field}: going there again", "warn")
+                take_other_way(g, ctl, field)
                 g.at, at = None, None
             else:  # right here after all (or the look can't tell): a new sprinkler, which the game refuses outside a field
                 state["want"] = state.get("want") or ["nothing"]
