@@ -602,7 +602,8 @@ def test_teaching_keeps_only_a_way_that_works(monkeypatch, tmp_path, right):
     monkeypatch.setattr(chain, "look", lambda g, field, reach=12: True)
     monkeypatch.setattr(chain, "go", lambda g, place: right)
     t0 = clock.t
-    assert ways.teach(g, ctl, "Rose", lambda k: k == "s" and 2 < clock.t - t0 < 8, lambda: False) is right
+    ok, said = ways.teach(g, ctl, "Rose", lambda k: k == "s" and 2 < (clock.t - t0) % 60 < 8, lambda: False)
+    assert ok is right and ("is learned" if right else "simpler way") in said
     assert list(ways.load()) == (["Rose"] if right else [])
     if right:
         assert ways.load()["Rose"]["path"].startswith("down s\ngo 4")
@@ -816,3 +817,37 @@ def test_learning_goes_on_where_it_was_stopped_and_says_what_is_left(learner, mo
     L.works = lambda *a: False
     assert not ways.learn(L.g, L.ctl, ["Rose"]) and not done & set(L.runs)
     assert "Still a reset for Rose" in L.logs[-1] and not ways.load()
+
+
+def recorder(monkeypatch, pressed, camera=lambda t: False):
+    clock, notes = fakes.Clock(), []
+    monkeypatch.setattr(ways, "time", clock)
+    ctl = types.SimpleNamespace(sleep=clock.sleep, big=notes.append, log=lambda *a: None, status=lambda *a: None)
+    t0 = clock.t
+    g = types.SimpleNamespace(speed=lambda: 32.0)
+    return (lambda: ways.record(g, ctl, lambda k: pressed(k, clock.t - t0), lambda: camera(clock.t - t0))), notes
+
+
+def test_recording_waits_for_your_first_key_and_shows_whose_turn_it_is(monkeypatch):
+    rec, notes = recorder(monkeypatch, lambda k, t: k == "w" and 120 < t < 128)  # two minutes to find the window
+    ev = rec()
+    assert [e[1:3] for e in ev] == [("down", "w"), ("up", "w")] and "YOUR TURN" in notes[0] and "done in" in notes[-1]
+
+
+def test_a_right_click_is_fine_but_turning_with_the_mouse_isnt(monkeypatch):
+    walk = lambda k, t: k == "w" and 5 < t < 12
+    assert recorder(monkeypatch, walk, lambda t: 1 < t < 4 or 6 < t < 6.1)[0]()  # before the first step, and a click
+    with pytest.raises(ways.Again, match="camera"):
+        recorder(monkeypatch, walk, lambda t: 6 < t < 7)[0]()
+
+
+def test_a_failed_teaching_says_why_at_the_end(monkeypatch, tmp_path):
+    monkeypatch.setattr(control, "SETTINGS", tmp_path)
+    said = []
+    monkeypatch.setattr(rbc, "go_robo", lambda *a, **k: False)
+    ctl = control.Control(control.json.loads(control.json.dumps(control.DEFAULTS)), lambda *a: None, said.append)
+    g = types.SimpleNamespace(focus=lambda: None, check_layout=lambda: None)
+    monkeypatch.setattr(game, "Game", lambda c: g)
+    monkeypatch.setattr(ctl, "sleep", lambda s: None)
+    ctl._run(control.teach("Rose"), "Teaching a way")
+    assert "Run the path test" in said[-1] and "Rose wasn't learned" in said[-1]

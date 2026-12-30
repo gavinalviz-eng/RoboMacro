@@ -20,6 +20,8 @@ class App:
         self.cfg = control.load()
         self.ctl = control.Control(self.cfg, lambda t, k="info": self.q.put(("log", t, k)),
                                    lambda t: self.q.put(("status", t, "")), lambda t: self.q.put(("where", t, "")))
+        self.ctl.big = lambda t: self.q.put(("big", t, ""))
+        self.strip = None
         root.title("Robo Macro")
         root.configure(bg=BG)
         root.geometry("860x680")
@@ -310,9 +312,9 @@ class App:
         row.pack(fill="x", pady=(0, 14))
         ttk.Button(row, text="Find ways to all fields", command=lambda: self.learn(FIELDS)).pack(side="left")
         ttk.Button(row, text="Only to the field below", command=lambda: self.learn((self.teach_field.get(),))).pack(side="left", padx=8)
-        self.head(f, "Or show it a way yourself", "Pick a field and click Teach it. The macro goes to Robo Bear, then it's your turn: go to the field with W A S D and Space, "
+        self.head(f, "Or show it a way yourself", "Pick a field and click Teach it. The macro goes to Robo Bear, then a green note at the top of the screen says it's your turn: go to the field with W A S D and Space, "
                   "turn the camera only with the , and . keys, and stand still in the middle. It checks the field, then "
-                  "walks it once by itself. Teach it without speed buffs.")
+                  "walks it once by itself. Run the path test first. Teach it without speed buffs.")
         row = ttk.Frame(f, style="Card.TFrame")
         row.pack(fill="x")
         self.teach_field = tk.StringVar(value="Pine Tree")
@@ -321,7 +323,40 @@ class App:
         ttk.Button(row, text="Forget it", command=self.forget).pack(side="left")
         self.taught = tk.StringVar()
         ttk.Label(f, textvariable=self.taught, style="Dim.TLabel", wraplength=780).pack(anchor="w", pady=8)
+        ttk.Label(f, textvariable=self.status, style="Dim.TLabel", wraplength=780, justify="left").pack(anchor="w", pady=(4, 0))
         self.show_taught()
+
+    def note(self, text):
+        """A strip at the top of the screen, over the game. It never takes the keyboard away from Roblox."""
+        if not text:
+            if self.strip:
+                self.strip.withdraw()
+            return
+        if not self.strip:
+            self.strip = t = tk.Toplevel(self.root, bg="#111417")
+            t.withdraw()
+            t.overrideredirect(True)
+            t.attributes("-topmost", True)
+            t.attributes("-alpha", 0.92)  # (also makes Windows show it at all once clicks go through it)
+            self.strip_big = tk.Label(t, bg="#111417", fg="#4ade5b", font=("Segoe UI", 20, "bold"), padx=24)
+            self.strip_big.pack(pady=(10, 0))
+            self.strip_small = tk.Label(t, bg="#111417", fg="#ffffff", font=("Segoe UI", 12), padx=24)
+            self.strip_small.pack(pady=(2, 10))
+            t.update_idletasks()
+            try:  # WS_EX_NOACTIVATE and WS_EX_TRANSPARENT: clicks and keys go through it to the game
+                import ctypes
+                u = ctypes.windll.user32
+                h = u.GetParent(t.winfo_id()) or t.winfo_id()
+                u.SetWindowLongW(h, -20, u.GetWindowLongW(h, -20) | 0x08000000 | 0x20)
+            except (AttributeError, OSError):
+                pass
+        big, _, small = text.partition("\n")
+        self.strip_big.config(text=big)
+        self.strip_small.config(text=small)
+        self.strip.update_idletasks()
+        self.strip.geometry(f"+{(self.strip.winfo_screenwidth() - self.strip.winfo_reqwidth()) // 2}+40")
+        if self.strip.state() == "withdrawn":
+            self.strip.deiconify()
 
     # ---------------------------------------------------------------- doing things
     def show_taught(self):
@@ -365,6 +400,9 @@ class App:
                 if what == "status":
                     self.status.set(text)
                     self.show_taught()
+                    continue
+                if what == "big":
+                    self.note(text)
                     continue
                 if what == "where":
                     self.where.set("Position check: " + text)

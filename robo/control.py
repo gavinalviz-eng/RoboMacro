@@ -51,6 +51,7 @@ def save(cfg):
 class Control:
     def __init__(self, cfg, on_log=print, on_status=print, on_where=lambda t: None):
         self.data, self.on_log, self.on_status, self.where = cfg, on_log, on_status, on_where
+        self.big = lambda text: None  # the note on top of the game; "" takes it away
         self.stop_ev, self.run_ev = threading.Event(), threading.Event()
         self.run_ev.set()
         self.paused_total, self.thread = 0.0, None
@@ -144,7 +145,8 @@ class Control:
                 self.sleep(1)
             g.focus()
             g.check_layout()
-            job(g, self)
+            said = job(g, self)
+            end = said if isinstance(said, str) else end
         except Stop:
             end = "Stopped"
         except Exception as e:
@@ -153,6 +155,7 @@ class Control:
             with open(SETTINGS / "log.txt", "a", encoding="utf-8") as f:
                 f.write(traceback.format_exc())
         finally:
+            self.big("")
             win.release_all()
             win.keep_awake(False)
             self.status(end)
@@ -195,7 +198,9 @@ def learn(fields):
     """The job behind "Find the quickest ways": try ways from Robo Bear to these fields and keep the quickest."""
     def job(g, ctl):
         from robo import ways
-        ways.learn(g, ctl, fields)
+        ok = ways.learn(g, ctl, fields)
+        return ("Stopped: I can't get to Robo Bear. Run the path test in the Setup tab first" if ok is None else
+                "All of them have a way now" if ok else "Finished, but some fields still have no way: see the log")
     return job
 
 
@@ -204,7 +209,7 @@ def teach(field):
     def job(g, ctl):
         from robo import ways
         ways.install()
-        ways.teach(g, ctl, field)
+        return ways.teach(g, ctl, field)[1]
     return job
 
 

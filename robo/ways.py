@@ -62,82 +62,102 @@ def to_path(events):
     return "\n".join(out)
 
 
-def record(g, ctl, pressed, camera, most=90):
-    """Watch the keys until you stand still for STILL seconds. pressed(key), camera() = the mouse turns the view.
-    Returns the events, or None when nothing usable came."""
-    events, held, v, read = [], set(), g.speed(), time.time()
-    t0 = last = time.time()
-    while time.time() - t0 < most:
+TURNS = {"left": 0x25, "right": 0x27}  # the arrow keys turn the camera smoothly: that can't be repeated either
+
+
+class Again(Exception):
+    """This recording can't be used, but another try can."""
+
+
+def record(g, ctl, pressed, camera, most=120, wait=180):
+    """Watch the keys until you stand still for STILL seconds. pressed(key), camera() = the mouse or an arrow key turns the
+    view. The clock starts with your first key. Returns the events; raises Again with the reason when they can't be used."""
+    events, held, v = [], set(), g.speed()  # (read once: reading it later would miss keys)
+    begin, first, last, turning, shown = time.time(), None, time.time(), 0, None
+    while True:
         now = time.time()
-        if camera():
-            ctl.log("The camera was turned with the mouse, and I can't repeat that. Try again and turn it with the , and . "
-                    "keys only", "err")
-            return None
         for k in KEYS:
             if pressed(k) != (k in held):
                 kind = "up" if k in held else "down"
                 (held.discard if k in held else held.add)(k)
                 events.append((now, kind, k, v))
-                last = now
+                first, last = first or now, now
+        turning = turning + 1 if camera() else 0
+        if turning * 0.005 > 0.15 and first:  # (a short click doesn't turn anything)
+            raise Again("You turned the camera with the mouse or an arrow key, and I can't copy that. Use only the , and . keys")
         if held:
             last = now
-        elif events and now - last > STILL:
+        elif first and now - last > STILL:
             return events
-        if not held and now - read > 1:  # (reading the speed takes a moment: never while a key is down)
-            v, read = g.speed(), time.time()
+        if first is None and now - begin > wait:
+            raise Again("I saw no key for 3 minutes")
+        if first and now - first > most:
+            raise Again("That took longer than 2 minutes")
+        left = STILL - (now - last)
+        text = ("YOUR TURN: walk to the field now" if first is None else
+                f"Recording {now - first:.0f} s" + (f", done in {left:.0f}" if not held and left < 3 else ""))
+        if text != shown:
+            shown = text
+            ctl.big(text + "\nMove: W A S D and Space.  Turn: only the , and . keys.  At the end stand still in the middle")
         ctl.sleep(0.005)
-    ctl.log("That took longer than a minute and a half, so I stopped recording", "err")
-    return None
 
 
 def teach(g, ctl, field, pressed=None, camera=None):
     """Go to Robo Bear, record your way to `field`, check it from above, then walk it once by itself. Kept only if that
-    worked. True when it's kept."""
-    from hivemind import chain, rbc, win
+    worked. Returns (kept, what happened)."""
+    from hivemind import win
     if pressed is None:
-        pressed = lambda k: bool(win.user32.GetAsyncKeyState(KEYS[k]) & 0x8000)
-        camera = lambda: bool(win.user32.GetAsyncKeyState(0x02) & 0x8000)
+        down = lambda vk: bool(win.user32.GetAsyncKeyState(vk) & 0x8000)
+        pressed = lambda k: down(KEYS[k])
+        camera = lambda: down(0x02) or any(down(vk) for vk in TURNS.values())
+    why = ""
+    try:
+        for n in range(3):
+            try:
+                return True, _teach(g, ctl, field, pressed, camera)
+            except Again as e:
+                why = str(e)
+                ctl.log(f"Teaching {field}, try {n + 1} of 3: {why}", "warn")
+                if n < 2:
+                    ctl.big(f"{why}\nI'm going back to Robo Bear, then you can try again. Hands off for now")
+                    ctl.sleep(4)
+                    ctl.big("")
+    except Failed as e:
+        why = str(e)
+    finally:
+        ctl.big("")
+    ctl.log(f"{field} wasn't learned: {why}", "err")
+    return False, f"{field} wasn't learned: {why}"
+
+
+class Failed(Exception):
+    """No use in trying again."""
+
+
+def _teach(g, ctl, field, pressed, camera):
+    from hivemind import chain, rbc
+    ctl.status("Going to Robo Bear by myself first. Hands off the keyboard and mouse")
     if not rbc.go_robo(g, ctl, fresh=True):
-        ctl.log("Couldn't get to Robo Bear, so there's nothing to record from", "err")
-        return False
+        raise Failed("I couldn't get to Robo Bear. Run the path test in the Setup tab until it says PASSED, then teach again")
     chain.turn(g, chain.PLACES[BEAR][2])
     start = g.yaw
     ctl.status(f"YOUR TURN: go to {field}, then stand still in the middle of it")
-    ctl.log(f"Your turn. Go to {field} with W A S D, Space, and , . for the camera (not the mouse). Stand still in the "
-            f"middle for {STILL:g} seconds when you're there", "ok")
+    ctl.log(f"Your turn: go to {field}", "ok")
     events = record(g, ctl, pressed, camera)
-    if not events:
-        return False
+    ctl.big("")  # (before the look from above: it would be in the picture)
     path = to_path(events)
+    ctl.sleep(0.3)
     g.yaw = (start + sum({"l": -1, "r": 1}[x.split()[1]] for x in path.splitlines() if x.startswith("rot"))) % 8
     chain.arrive(g, f"field:{field}")
-    ctl.status(f"Checking that this is {field}")
+    ctl.status(f"Got it. Checking that this is {field}. Hands off")
     if not chain.look(g, field, reach=20):
-        ctl.log(f"I can't recognise {field} here, so I didn't save that. Stand nearer to its middle", "err")
-        return False
-    ways = load()
-    old = ways.get(field)
-    ways[field] = {"path": path, "secs": round(events[-1][0] - events[0][0], 1), "down": [round(x, 1) for x in g.at]}
-    save(ways)
-    install()
-    chain.forgive(f"{BEAR}>field:{field}")
-    ctl.log(f"Recorded. Now I'll walk it once myself", "info")
-    if rbc.go_robo(g, ctl, fresh=True):
-        g.patience = 999
-        try:
-            if chain.go(g, f"field:{field}"):
-                ctl.log(f"It works: from now on I go from Robo Bear to {field} without a reset", "ok")
-                return True
-        finally:
-            g.patience = 0
-    if old:
-        ways[field] = old
-        save(ways)
-        install()
-    else:
-        forget(field)
-    ctl.log(f"I didn't end up in {field} when I walked it myself, so I didn't keep it. Try a simpler way", "err")
-    return False
+        raise Again(f"From above this didn't look like {field}. Stand nearer to its middle")
+    new = {"path": path, "secs": round(events[-1][0] - events[0][0], 1), "down": [round(x, 1) for x in g.at]}
+    ctl.status(f"Recorded. Now I walk it once by myself. Hands off")
+    if not keep(g, ctl, field, new):
+        raise Again(f"When I walked it myself I didn't end up in {field}. Take a simpler way: few turns, and hold the keys longer")
+    ctl.log(f"It works: from now on I go from Robo Bear to {field} without a reset", "ok")
+    return f"{field} is learned: no reset needed from Robo Bear any more"
 
 
 # ---------------------------------------------------------------- finding the quickest way by itself
@@ -251,7 +271,7 @@ def learn(g, ctl, fields):
     install()
     if not rbc.go_robo(g, ctl, fresh=True):  # (a reset first: with a full backpack no straight way is taken)
         ctl.log("I can't get to Robo Bear, so I can't learn. Run the path test first", "err")
-        return False
+        return None
     v = g.speed()
     bear = chain.PLACES[BEAR]
     fields = sorted((f for f in fields if f in chain.COLOURS),
@@ -279,7 +299,7 @@ def learn(g, ctl, fields):
                 fails += 1
                 if fails >= 3:
                     ctl.log("I can't get to Robo Bear, so I stopped learning. Run the path test first", "err")
-                    return False
+                    return None
                 continue
             if new:
                 total = new["secs"] + chain._length(new["down"], chain.PLACES[f"field:{f}"][:2]) * 4 / v
