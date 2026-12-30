@@ -1,13 +1,15 @@
 # Robo Macro
 
-**[Download RoboMacro.exe](https://github.com/gavinalviz-eng/RoboMacro/raw/main/RoboMacro.exe)** (87 MB, Windows)
+**[Download RoboMacro.zip](https://github.com/gavinalviz-eng/RoboMacro/raw/main/RoboMacro.zip)** (91 MB, Windows)
+
+If your antivirus blocks that one, use **[RoboMacro-no-exe.zip](https://github.com/gavinalviz-eng/RoboMacro/raw/main/RoboMacro-no-exe.zip)**. It has no exe in it: it runs the same macro with Python, which you install from python.org.
 
 A Bee Swarm Simulator macro that only does the Robo Bear Challenge. Windows only.
 
 ## Set up
 
-1. Get `RoboMacro.exe` and put it in a folder of its own. It needs nothing else installed. (From source instead: install 64-bit Python 3.11 to 3.14 with "Add python.exe to PATH" ticked, then run `RoboMacro.bat`.)
-2. Double-click it. It takes a few seconds to open. It makes a `settings` folder next to itself for your settings, the log and the pictures.
+1. Right-click `RoboMacro.zip`, choose **Extract All**, and open the `RoboMacro` folder. Keep `RoboMacro.exe` and the `_internal` folder together. It needs nothing else installed. (With `RoboMacro-no-exe.zip` instead: extract it, install 64-bit Python 3.11 to 3.14 with "Add python.exe to PATH" ticked, then run `RoboMacro.bat`.)
+2. Double-click `RoboMacro.exe`. (Updating? Copy your old `settings` folder next to it first.) It makes a `settings` folder next to itself for your settings, the log and the pictures.
 3. Open **Setup and path test**. Set your hive slot, movespeed, bee count, hive colour, glider and sprinkler.
 4. In the game: be at your own hive, normal PC layout, any window size of about 1920x1080, and own a Glider or Parachute.
 5. Click **Run path test**. It should end with PASSED for both Robo Bear and the drive shop.
@@ -70,4 +72,4 @@ If the path test fails:
 
 Macros are used at your own risk. The log is in `settings/log.txt`.
 
-To build the exe on Windows: `pip install -r requirements.txt pyinstaller`, then `pyinstaller build/RoboMacro.spec`.
+To build the exe on Windows: `pip install -r requirements.txt pyinstaller`, then `pyinstaller build/RoboMacro.spec`. That makes the folder `dist/RoboMacro`.
