@@ -135,8 +135,11 @@ class App:
     def t_run(self, f):
         self.head(f, "Robo Bear Challenge")
         self.number(f, "Robo Passes it may use", "rbc.passes", 0, 50, note="0 = only finish a challenge that is already open")
+        self.check(f, "Use every Robo Pass I have, one challenge after the other", "rbc.allPasses")
         self.check(f, "End the challenge at a certain round (off = keep going until a round is lost)", "rbc.endAtRound")
         self.number(f, "End after finishing round", "rbc.stopRound", 1, 99, note="Then it quits and claims the rewards")
+        self.check(f, "Go as fast as possible", "rbc.fast")
+        self.check(f, "Also reset when that is quicker than walking (off = reset only when it has to)", "rbc.resetIfFaster")
         self.check(f, "Take goo quests (uses Gumdrops on them)", "rbc.gooQuests")
         self.check(f, "Prioritize bees that are in hive combos", "rbc.hiveCombos")
         self.check(f, "Dodge Mechsquito shots", "rbc.dodge")

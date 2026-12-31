@@ -15,7 +15,7 @@ DEFAULTS = {
                  "moveMethod": "Cannon", "glideStraights": True, "sprinkler": "Supreme", "sprinklerKey": 1,
                  "amuletKeepOld": True, "privateServer": "", "autoReconnect": True, "publicFallback": True,
                  "joinMethod": "Deeplink", "readSpeed": True},
-    "rbc": {"passes": 1, "endAtRound": True, "stopRound": 9, "gooQuests": True, "hiveCombos": True, "dodge": True, "beeOrder": {},  # {hive colour: your order}, else robo/bees.py
+    "rbc": {"passes": 1, "allPasses": False, "fast": True, "resetIfFaster": False, "endAtRound": True, "stopRound": 9, "gooQuests": True, "hiveCombos": True, "dodge": True, "beeOrder": {},  # {hive colour: your order}, else robo/bees.py
             "upgradeMode": "pick", "upgrades": ["Multithread", "Credit", "Botnet", "Stack Overflow", "Optimize"],
             "cogsForUpgrades": 15,
             "buyDrives": True, "drives": {"White": {"on": True, "max": 0}, "Red": {"on": True, "max": 0},
@@ -189,11 +189,15 @@ def challenge(g, ctl):
     from hivemind import rbc
     from robo import ways
     ways.install()
-    allowed = max(0, int(ctl.cfg("rbc.passes", 1) or 0))
-    ctl.spent = 0
+    allowed = 10 ** 6 if ctl.cfg("rbc.allPasses", False) else max(0, int(ctl.cfg("rbc.passes", 1) or 0))
+    ctl.spent, bad, n = 0, 0, 0
     while True:
+        before, began, n = ctl.spent, time.time(), n + 1
         r = _online(g, ctl, lambda: rbc.run(g, ctl, min(1, max(0, allowed - ctl.spent))))
-        if ctl.spent >= allowed or not r["ok"]:
+        ctl.log(f"Challenge {n} took {(time.time() - began) / 60:.0f} minutes", "info")
+        # One that went wrong without costing a pass gets another try: a single hiccup mustn't end the night
+        bad = 0 if r["ok"] else bad + 1
+        if ctl.spent >= allowed or not r["ok"] and (ctl.spent > before or bad >= 2):
             return r
 
 

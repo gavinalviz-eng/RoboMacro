@@ -12,10 +12,11 @@ def steps(n, most, first, last):
     return 1.0 if not n else first if most == 1 else first + (last - first) * (n - 1) / (most - 1)
 
 
-def factor(levels):
+def factor(levels, without=()):
     out = 1.0
     for name, n in levels.items():
-        out *= steps(n, *UPGRADES[name])
+        if name not in without:
+            out *= steps(n, *UPGRADES[name])
     return out
 
 
@@ -23,18 +24,20 @@ def base(g):
     """Studs a second without buffs."""
     typed = max(1.0, float(g.ctl.cfg("settings.moveSpeed", 28)))
     v, had = g.__dict__.get("measured") or (typed, {})
-    return v * factor(g.__dict__.get("speed_ups", {})) / factor(had)
+    none = g.__dict__.get("no_effect", ())  # (upgrades that turned out not to change it)
+    return v * factor(g.__dict__.get("speed_ups", {}), none) / factor(had, none)
 
 
 def bought(g, name):
-    """An upgrade was bought. True when it changes how fast you walk."""
+    """An upgrade was bought. True when it changes how fast you walk and the game's number should be looked at once more:
+    the first time only, from then on it's known."""
     from robo import plan
     hit = next((u for u in UPGRADES if plan.upgrade_same(name, u)), None)
     if hit:
         ups = g.__dict__.setdefault("speed_ups", {})
         ups[hit] = ups.get(hit, 0) + 1
         g.ctl.log(f"{hit} changes how fast you walk: now {base(g):.1f} without buffs", "info")
-    return bool(hit)
+    return bool(hit) and hit not in g.__dict__.setdefault("speed_known", set())
 
 
 def new_challenge(g, joined=False):
@@ -61,6 +64,13 @@ def check(g, ctl):
         v, why = None, str(e) or type(e).__name__
     if v and not 0.45 * was <= v <= 2.2 * was:
         v, why = None, f"{v} can't be right"
+    ups = g.__dict__.get("speed_ups", {})
+    if v and g.__dict__.get("measured"):
+        new = [u for u in ups if u not in g.__dict__.setdefault("speed_known", set())]
+        if len(new) == 1 and abs(v * steps(ups[new[0]], *UPGRADES[new[0]]) - was) < 0.3 < abs(v - was):
+            g.__dict__.setdefault("no_effect", set()).add(new[0])
+            ctl.log(f"{new[0]} doesn't change how fast you walk after all", "info")
+        g.speed_known.update(new)
     if not v:
         ctl.log(f"Couldn't read your movespeed from the game ({why}): counting with {was:.1f}", "warn")
         return None

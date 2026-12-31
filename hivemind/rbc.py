@@ -25,6 +25,7 @@ from robo import plan
 from robo import bees as bee_order
 
 from . import pace, reconnect, seek, tasks, win
+from .ledger import spent
 from .lookout import Lookout
 
 # The owner's route (shown live, 4 of 4 on 2026-12-14): glide past Rose, hug the yellow badge building's left side
@@ -1194,6 +1195,22 @@ def patrol(g):
 SURE = 14  # seconds without any sign of being in the field before it's looked at from above
 
 
+def fast(ctl):
+    """Your choice on the Challenge tab: skip what costs time without helping."""
+    return bool(ctl.cfg("rbc.fast", True))
+
+
+def as_good_as_lost(todo, pace, left):
+    """It would need almost three times the pace: not another two minutes for it. Not said with something to convert: that
+    bar only moves at the hive, while the pollen for it is already in the bag."""
+    return pace < 0.6 and 20 < left < 120 and not any(o["kind"] == "convert" and o.get("done", 0) < 1 for o in todo)
+
+
+def quick_reset(ctl):
+    """Your choice: reset wherever that beats the walk. Off (owner's rule): reset only when it has to."""
+    return bool(ctl.cfg("rbc.resetIfFaster", False))
+
+
 def in_place(g, ctl, field):
     """Look at the ground from above and match it with the field's outline on the map. True: you're in `field`, and the map
     knows exactly where. False: that isn't it. None: can't tell (switched off, or a field the map has no colours of)."""
@@ -1240,7 +1257,7 @@ def straight_on(g, ctl, state, drives, left=ROUND_SECS):
         return False
     if (g.backpack() or 0) < chain.FULL:
         return True
-    return left > 150 and empty_on_foot(g, ctl)
+    return not quick_reset(ctl) and left > 150 and empty_on_foot(g, ctl)
 
 
 def empty_on_foot(g, ctl):
@@ -1320,6 +1337,7 @@ class Referee:
 
 def play(g, ctl, quest, state):
     """One round after START ROUND, with the referee watching. True = round won."""
+    pack(g, ctl, True)
     ref = Referee(g, ctl, state).start()
     ctl.where(f"Watching round {state['round']}")
     try:
@@ -1330,6 +1348,7 @@ def play(g, ctl, quest, state):
         won = round_won(g, ctl, state, ref.verdict == "failed")
     finally:
         ref.stop()
+        pack(g, ctl, False)
     late = f" (noticed {max(0.0, time.time() - ref.ended):.1f} s after it ended)" if ref.ended else ""
     ctl.log(f"Round {state['round']} {'beaten' if won else 'failed'}{late}", "ok" if won else "warn")
     ctl.where(f"Round {state['round']} {'beaten' if won else 'failed'}")
@@ -1359,7 +1378,7 @@ def _play(g, ctl, quest, state):
     died = False  # the last trip ended with dying: you're on the hive pad already
     unsure = {}  # field: how often the look from above didn't find it this round
     state["not_at_hive"] = False  # (no Mechsquitos came to the hive this round)
-    state["hopeless"] = False  # (a new round: the last one's says nothing about it)
+    state["hopeless"] = state["give_up"] = False  # (a new round: the last one's says nothing about it)
     state["used_round"], state["missing"], state["drives_used"] = {}, set(), {}  # what this round has used so far
 
     def look():
@@ -1391,7 +1410,7 @@ def _play(g, ctl, quest, state):
         doing = "converting" if convert else "fighting at the hive" if field == "hive" else field
         ctl.status(f"Robo Bear Challenge · round {state['round']} · {doing}")
         # So many seconds longer than a reset may a straight way take: fewer when the round is nearly over
-        g.patience = 40 if last["left"] - (time.time() - last["t"]) > 150 else 5
+        g.patience = 0 if quick_reset(ctl) else 40 if last["left"] - (time.time() - last["t"]) > 150 else 5
         stay = state.pop("want", None) and at == field and not convert  # items used mid-field: go on right here
         try:
             if convert and at:  # on foot: a reset loses the pollen (owner; 1,141,152 carried, 34,000 counted, 2026-12-16)
@@ -1427,7 +1446,8 @@ def _play(g, ctl, quest, state):
                     if life == g.lives and state.get("drive_life") != life:
                         use_drives(g, ctl, state, 15)  # walked straight there, so there was no flight to use them on
                 else:
-                    g.goto_field(field)
+                    with spent(g, "going to fields"):
+                        g.goto_field(field)
                 fresh = False
                 if field != "hive" and getattr(g, "walked", 0) == 0 and in_place(g, ctl, field) is False:
                     # (after a straight way chain.go has looked already.) Not a reason to go back yet: the sprinkler tells next
@@ -1471,6 +1491,7 @@ def _play(g, ctl, quest, state):
             grown.append((t, sum(o.get("done", 0) for o in todo)))
             # The average pace of all goals: they're done one after another, and the last one alone always looked too slow
             pace = sum(o["done"] for o in todo) / max(1, len(todo)) / max(1, ROUND_SECS - last["left"]) * ROUND_SECS
+            state["give_up"] = fast(ctl) and state["round"] > 1 and as_good_as_lost(todo, pace, last["left"])
             state["hopeless"] = pace < 0.95 and last["left"] < 150 and any(o["done"] < 1 for o in todo)
             want = plan.materials_due(ctl.cfg("rbc.materials", []), state, time.time())
             if state["goo"] and any(o["kind"] == "goo" and o.get("done", 0) < 1 for o in todo) and "Gumdrops" not in want \
@@ -1525,6 +1546,8 @@ def _play(g, ctl, quest, state):
             if not seen["gone"]:
                 glance(img)
             left = last["left"] - (time.time() - last["t"])
+            if state["give_up"]:
+                raise _Enough("this round can't be won any more: ending the challenge for its rewards now")
             if state["hopeless"] and left < 80 and (state["try_drives"] and can_enhance(ctl, state) or plan.next_drive(state, state["cogs"])):
                 raise _Enough("can't finish this round: cogs and drives while the challenge is still on")
             if field == "hive":
@@ -1573,7 +1596,8 @@ def _play(g, ctl, quest, state):
             size = field_room(field)
             g.lookout = Lookout(g, ctl, state["hive"], size, ctl.cfg("rbc.dodge", True), seek.load(ctl.log)).start()
         try:
-            why = patrol(g) if field == "hive" else g.gather("rbc")
+            with spent(g, "collecting"):
+                why = patrol(g) if field == "hive" else g.gather("rbc")
             ctl.log(f"Round {state['round']}: {why}", "info")
             loaded = next_step(todo, state, ctl, field) == "convert"  # bag full before the target: on foot, not by reset
         except (_Enough, Lost) as e:
@@ -1605,11 +1629,16 @@ def _play(g, ctl, quest, state):
         if [n for n in state.get("want") or () if n != "nothing"]:
             use_items(g, ctl, state["want"], state)
         left = last["left"] - (time.time() - last["t"])
-        if state["hopeless"] and left < 81:
+        if state["hopeless"] and (left < 81 or state["give_up"]):
             if state["try_drives"] and can_enhance(ctl, state):  # still in the field, where the game takes them
                 use_drives(g, ctl, state, 15)
             if plan.next_drive(state, state["cogs"]):
                 buy_drives(g, ctl, state)  # the cogs are gone when the time is up
+            if state["give_up"]:
+                state["give_up"] = False
+                if quit_run(g, ctl):
+                    state["quit"] = True
+                    return False
     # The time ran out during a reset or a trip: its end screen hides the hive prompt, so no reset works until it's gone
     state["end"] = claim(g, ctl)
     return False
@@ -1871,7 +1900,7 @@ def finish_round(g, ctl, quest, state):
     """play() plus its bookkeeping. True = won; else state["why"] says what happened."""
     if not play(g, ctl, quest, state):
         _keep(g, "lost")
-        state["why"] = f"round {state['round']} ran out of time"
+        state["why"] = f"round {state['round']} " + ("couldn't be won any more" if state.get("quit") else "ran out of time")
         state["best"] = max(state["best"], (state.get("end") or {}).get("rounds") or 0)  # also what was done before
         return False
     state["best"] = max(state["best"], state["round"])
@@ -1882,7 +1911,34 @@ def finish_round(g, ctl, quest, state):
     return True
 
 
+BONUS = 30  # cogs a round may bring on top of its quest's reward: for being quick, and from upgrades
+
+
+def _reserve(ctl, state, stop_round):
+    if ctl.cfg("rbc.upgradeMode", "pick") != "pick":
+        return state["reserve"]
+    return 0 if state["round"] >= stop_round else int(ctl.cfg("rbc.cogsForUpgrades", 15) or 0)
+
+
+def pack(g, ctl, clock):
+    """How much of the bag gets converted at the hive. While a round's clock runs: only a good half, and not to the end."""
+    quick = fast(ctl)
+    g.convert_from, g.convert_to, g.convert_most = (50, 15, 60) if quick and clock else (2, 1, 90) if quick else (0, 0, 300)
+
+
 def run(g, ctl, passes=0):
+    """See _run. Counts where the time goes."""
+    from .ledger import Ledger
+    g.ledger = Ledger()
+    pack(g, ctl, False)
+    try:
+        return _run(g, ctl, passes)
+    finally:
+        ctl.log("Where the time went: " + g.ledger.text(), "info")
+        g.ledger, g.convert_from, g.convert_to, g.convert_most = None, 0, 0, 300
+
+
+def _run(g, ctl, passes=0):
     """Play the Robo Bear Challenge up to the stop round (rbc.stopRound, when rbc.endAtRound is on), then quit for the rewards. passes: how many
     Robo Passes it may spend; a challenge that's already open is carried on without one. Returns {ok, msg}."""
     ends = bool(ctl.cfg("rbc.endAtRound", True))  # off: on and on, until a round is lost
@@ -1893,7 +1949,7 @@ def run(g, ctl, passes=0):
     used, best, why = 0, 0, ""
     drives = plan.drives_to_buy(ctl.cfg("rbc.drives", {})) if ctl.cfg("rbc.buyDrives", False) else ()
     state = {"hive": hive, "round": 0, "bees": [], "stop_round": stop_round, "keep_cogs": 0, "used_round": {}, "missing": set(), "drives_used": {}, "sold_out": set(), "cogs": 0, "bought": [], "best": 0, "why": "", "reserve": 0, "locked": "", "used_at": {}, "owned": {}, "drive_misses": 0, "goo": bool(ctl.cfg("rbc.gooQuests", True)),
-             "read_speed": True, "joined": False,  # joined: a challenge from before, upgrades unknown
+             "read_speed": not g.__dict__.get("measured"), "give_up": False, "joined": False,  # joined: a challenge from before, upgrades unknown
              "try_drives": False,  # drives are known to be left
              "hopeless": False, "drives": drives, "save": bool(drives)}
     first = True
@@ -1908,11 +1964,16 @@ def run(g, ctl, passes=0):
                     state["read_speed"] = False
                     pace.check(g, ctl)
                 if state["drives"]:  # (only the drive shop needs to know: the menu shows them anyway)
-                    state["cogs"] = cogs_owned(g, ctl)
+                    # Looking takes some seconds: only when there can be enough for a drive (the bonus for a quick round
+                    # isn't in what's known). None right after a challenge: its cogs are gone with it
+                    known = state["cogs"] if state["round"] else 0 if g.__dict__.pop("no_cogs", False) else None
+                    if known is None or not fast(ctl) or state["round"] >= stop_round or plan.next_drive(state, known + BONUS - _reserve(ctl, state, stop_round)):
+                        state["cogs"] = cogs_owned(g, ctl)
                 if state["drives"] and ctl.cfg("rbc.upgradeMode", "pick") == "pick":  # cogs for your upgrades stay, until the last round
-                    state["reserve"] = 0 if state["round"] >= stop_round else int(ctl.cfg("rbc.cogsForUpgrades", 15) or 0)
+                    state["reserve"] = _reserve(ctl, state, stop_round)
                 if plan.next_drive(state, state["cogs"] - state["reserve"]):
-                    buy_drives(g, ctl, state)
+                    with spent(g, "drive shop"):
+                        buy_drives(g, ctl, state)
             first = False
             if running:
                 state["round"], state["cogs"] = running["round"] or 0, running["cogs"] or 0
@@ -1926,10 +1987,14 @@ def run(g, ctl, passes=0):
             opened = read_menu(g) if menu_up(g) else None  # a round's menu is already open: carry on from it
             if not opened and state["round"]:
                 ctl.log(f"Going back to Robo Bear for round {state['round'] + 1}", "info")
-            if not opened and not go_robo(g, ctl):
-                raise Over("couldn't get to Robo Bear")
-            m, spent = (opened, False) if opened else open_round(g, ctl, used < passes)
-            if spent:
+            if not opened:
+                with spent(g, "going to Robo Bear"):
+                    there = go_robo(g, ctl)
+                if not there:
+                    raise Over("couldn't get to Robo Bear")
+            with spent(g, "menus"):
+                m, paid = (opened, False) if opened else open_round(g, ctl, used < passes)
+            if paid:
                 used += 1
                 ctl.spent = getattr(ctl, "spent", 0) + 1  # still known when a disconnect cuts this run short
                 state.update(round=0, bees=[], reserve=0, locked="", owned={}, sold_out=set())
@@ -1939,7 +2004,8 @@ def run(g, ctl, passes=0):
                 state["joined"] = False
             elif not state["round"]:
                 state["joined"] = True
-            quest = prepare(g, ctl, m, state)
+            with spent(g, "menus"):
+                quest = prepare(g, ctl, m, state)
             if state["round"] > stop_round:
                 ctl.log(f"Round {stop_round} is done: quitting the challenge for its rewards", "info")
                 for _ in range(8):  # the last chance this challenge: all that are left, one of each colour per reset
@@ -1971,6 +2037,7 @@ def run(g, ctl, passes=0):
             why = str(e)
             break
     pace.new_challenge(g, state["joined"])
+    g.no_cogs = why.startswith(("quit", "round"))
     claim(g, ctl, 1)  # an end screen left open hides the hive prompt from everything that comes next
     ctl.sleep(1)
     keep_amulet(g, ctl)  # a new Cog Amulet can be waiting after the rewards
@@ -2009,6 +2076,13 @@ def _shop_item(g, half=110):
     return name, button, (x, y - 2)
 
 
+def _until(ctl, ok, most):
+    """Wait until ok(), at most so many seconds."""
+    t0 = time.time()
+    while time.time() - t0 < most and not ok():
+        ctl.sleep(0.1)
+
+
 def buy_drives(g, ctl, state):
     """Spend the cogs on drives, taking turns between the chosen colours, until they can't be afforded."""
     k = g.h / 1009
@@ -2018,7 +2092,7 @@ def buy_drives(g, ctl, state):
         state["cogs"] = 0  # not again this round
         return
     g.tap("e")
-    ctl.sleep(1.5)
+    _until(ctl, lambda: re.search(r"drive|bee|egg", _shop_item(g)[0], re.I), 1.5)
     try:
         cogs = state["cogs"] - (0 if state["hopeless"] else state["reserve"])
         for _ in range(60):
@@ -2036,7 +2110,8 @@ def buy_drives(g, ctl, state):
                     continue
                 blank = 0
                 g.click_at(g.w // 2 + int(112 * k), int(824 * k), stay=True)  # next item
-                ctl.sleep(0.7)
+                old = name
+                _until(ctl, lambda: not plan.same(_shop_item(g)[0], old), 0.8)
             _keep(g, f"shop_{colour}")
             if colour.lower() not in name.lower() or "drive" not in name.lower():
                 ctl.log(f"Couldn't find the {colour} Drive in the shop (saw {name!r})", "warn")
@@ -2114,6 +2189,11 @@ def arrive(g, place):
     chain.arrive(g, place)
 
 
+# % of the backpack. In a round it only holds a tenth to half of what it does between rounds (the challenge's debuff, wiki): what
+# looks like little then fills it at the start of the next round.
+BETWEEN = 8
+
+
 def back_to_cannon(g, ctl, route):
     """On foot from the field you're in to the red cannon, which every way to Robo Bear starts with. False: reset."""
     from . import chain
@@ -2133,11 +2213,13 @@ def back_to_cannon(g, ctl, route):
         return at_hive()  # on your hive pad already
     if not getattr(g, "at", None):
         return False
+    if quick_reset(ctl) and (g.backpack() or 0) >= BETWEEN:
+        return False  # a reset empties it, off the clock
     if (g.backpack() or 0) >= chain.FULL:
         return empty_on_foot(g, ctl) and at_hive()
     ctl.where("Walking back to the red cannon")
     field = chain.in_field(g.at, g.place)
-    g.patience = 40  # no clock runs between rounds
+    g.patience = 0 if quick_reset(ctl) else 40  # no clock runs between rounds
     try:
         if chain.way(g.at, chain.CANNON, g.speed(), g.place, chain.flies(g)):
             return chain.to_cannon(g, route)

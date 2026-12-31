@@ -74,6 +74,19 @@ With "Dodge Mechsquito shots" on (**Challenge** tab), the macro watches for Mech
 
 It can also go for the bees' tokens, the most important ones for your hive colour first. That needs a trained model that knows the tokens, and none comes with the macro. Put an `.onnx` file in `settings/models` and start again. The log then says `Tokens: using ...`.
 
+## Going fast
+
+With "Go as fast as possible" on (**Challenge** tab), the macro:
+- converts only part of a full backpack while a round's clock runs, and leaves one that isn't half full alone. Between rounds it empties it.
+- counts your cogs in the Inventory only when there can be enough for a drive.
+- ends the challenge for its rewards when a round is as good as lost (it would need almost three times the pace).
+
+"Also reset when that is quicker than walking" is off at first: the macro then resets only when it has to, even when the walk takes up to 40 seconds longer. Switch it on for the most challenges per hour.
+
+"Use every Robo Pass I have" keeps starting new challenges until the passes are gone. Otherwise it stops after "Robo Passes it may use".
+
+A round finished within 3:45 gives extra cogs, so faster rounds also mean more drives. At the end of each challenge the log says where the time went.
+
 ## Walking speed
 
 The macro holds the keys only as long as your speed calls for. It works that out like this:

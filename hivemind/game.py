@@ -11,6 +11,7 @@ import numpy as np
 
 from . import pace
 from . import vision as V
+from .ledger import spent
 from . import win
 
 # ------------------------------------------------------------------ paths
@@ -2095,7 +2096,8 @@ class Game:
         """See _reset."""
         self.resetting = True
         try:
-            return self._reset(convert)
+            with spent(self, "resets"):
+                return self._reset(convert)
         finally:
             self.resetting = False
 
@@ -2117,22 +2119,22 @@ class Game:
             # when the character dies (up to 4s), then comes back on the pad (up to 10s more).
             t0 = time.time()
             while time.time() - t0 < 4 and self.on_pad():
-                self.ctl.sleep(0.2)
+                self.ctl.sleep(0.1)
             # Back on the pad = the hive prompt seen twice in a row: after dying the screen has a red tint
             # for a few seconds that makes the (blue) prompt flicker in and out of view.
             t0, seen = time.time(), 0
-            while time.time() - t0 < 10 and seen < 2:
+            while time.time() - t0 < 10 and seen < 3:
                 seen = seen + 1 if self.on_pad() else 0
-                self.ctl.sleep(0.3)
-            self.ctl.sleep(0.5)  # let the camera settle before lining it up
-            if seen >= 2:
+                self.ctl.sleep(0.12)
+            self.ctl.sleep(0.2)  # let the camera settle before lining it up (line_up_camera waits too)
+            if seen >= 3:
                 self._after_respawn()
                 self.moved = False
                 self.at, self.yaw = None, 0  # (on the pad every way starts from the hive: the map isn't needed)
                 # Pollen in the bag on the pad (Make Honey / Stop Making Honey showing): convert it before anything
                 # else (owner, 2026-12-10; every step resets through here and most didn't convert after it). Not
                 # the balloon: emptying it took 3 min and the "Balloon" setting decides when (owner).
-                if convert and self.prompt() in ("blue", "red") and not self.in_shop() and self.backpack():
+                if convert and self.prompt() in ("blue", "red") and not self.in_shop() and (self.backpack() or 0) > self.convert_from:
                     self.convert()
                 return True
             from . import memorymatch
@@ -2167,9 +2169,14 @@ class Game:
         # closest view, after a stray mouse wheel) facing away showed plain sand, which passed as "facing
         # the hive" and the route left backwards (2026-12-07). Zoomed out, facing away puts the
         # camera inside the hive (dark), which facing_away() catches.
-        self.tap("o", 10)
-        self.line_up_camera()
+        # After the first time a few taps do: only a stray turn of the wheel can have zoomed in since
+        known, self._zoomed = getattr(self, "_zoomed", False), False
+        self.tap("o", 4 if known else 10)
+        if self.line_up_camera() and known:
+            self._zoomed = True
+            return
         self.tap("o", 5)  # and end zoomed out, as Natro does
+        self._zoomed = True
 
     def died_home(self):
         """Just died and back on the hive pad: ready for a cannon route without resetting once more (a reset is another
@@ -2478,7 +2485,15 @@ class Game:
             self.walk(1.5, ["d"])
         return False
 
+    # Robo Bear rounds (rbc.py) set these: a bag of up to convert_from % isn't worth the time, and one that's converted needs
+    # to go down to convert_to %, in convert_most seconds.
+    convert_from, convert_to, convert_most = 0, 0, 300
+
     def convert(self):
+        with spent(self, "making honey"):
+            return self._convert()
+
+    def _convert(self):
         self.leave_shop()
         self.close_menus()
         p = self.prompt()
@@ -2488,11 +2503,18 @@ class Game:
             self.tap("e")
         self.ctl.status("Converting at hive")
         t0, zeros = time.time(), 0
-        while time.time() - t0 < 300:
-            self.ctl.sleep(0.5)
+        low, low_at = 101, t0
+        while time.time() - t0 < self.convert_most:
+            self.ctl.sleep(0.5 if not self.convert_to else 0.25)
             self.hotbar("At hive")
-            zeros = zeros + 1 if self.backpack() == 0 else 0
+            bag = self.backpack()
+            zeros = zeros + 1 if bag is not None and bag <= self.convert_to else 0
             if zeros >= 2:  # empty on two checks in a row (was 3 checks 1s apart)
+                break
+            if bag is not None and bag < low:
+                low, low_at = bag, time.time()
+            elif self.convert_most < 300 and time.time() - low_at > 20:
+                self.ctl.log(f"The backpack stays at {low}%: going on", "info")
                 break
         self.ctl.log(f"Converted in {int(time.time() - t0)}s", "ok")
         return True
@@ -2815,7 +2837,9 @@ class Game:
                 win.key_up("space")
             else:
                 self.tap(key)
-            self.ctl.sleep(0.8)
+            t0 = time.time()
+            while time.time() - t0 < 0.8 and not (kind == "Supreme" and time.time() - t0 > 0.25 and rbc.sprinkler_near(self)):
+                self.ctl.sleep(0.1)
             why = self._sprinkler_refused()
             if why == "field":
                 raise Lost("the game says this isn't a field (it refused the sprinkler)")

@@ -24,6 +24,11 @@ class World:
         self.life = set()  # drive colours used since the last reset
         self.reads, self.real_speed = [], 28.0
         self.over = False
+        self.counted = 0
+
+    def count(self):
+        self.counted += 1
+        return self.cogs
 
     def open_menu(self):
         self.round += 1
@@ -249,7 +254,7 @@ def play(monkeypatch, tmp_path):
                              _changed=lambda g, c, *a: clock.sleep(0.3) or True, panel_up=panel,
                              read_panel=read_panel, open_round=open_round, _rows_now=rows, goals=lambda a: [],
                              _open_inventory=lambda *a: (161, 889), digital_active=lambda _: W.digital,
-                             cogs_owned=lambda *a: W.cogs, _shop_item=shop_item, _keep=lambda *a: None,
+                             cogs_owned=lambda *a: W.count(), _shop_item=shop_item, _keep=lambda *a: None,
                              keep_amulet=lambda *a: False, sprinkler_near=lambda _: not W.stray,
                              claim=lambda *a: {"rounds": W.round - 1} if W.over else False,
                              quit_run=quit_run, see_crab=lambda _: False).items():
@@ -288,7 +293,7 @@ def test_ends_at_the_round_you_set_and_goes_back_between_rounds(play, end):
 def test_without_an_end_round_it_goes_on_until_a_round_is_lost(play):
     W = World({}, cogs=40, offers=(("Credit", 6),), lose_at=12)
     r = play(W, endAtRound=False, stopRound=2, upgradeMode="auto")
-    assert r["round"] == 11 and "round 12 ran out of time" in r["msg"], text(r)
+    assert r["round"] == 11 and "round 12 couldn't be won any more" in r["msg"], text(r)
 
 
 def test_quit_is_pressed_again_when_it_missed(play):
@@ -1384,3 +1389,112 @@ def test_the_challenge_reads_the_speed_again_after_a_speed_upgrade(play):
 def test_haste_while_teaching_a_way():
     ev = [(0.0, "down", "w", 28.0), (1.0, "speed", "", 28.0), (2.0, "up", "w", 56.0)]
     assert ways.to_path(ev).splitlines() == ["down w", "go 7.00", "go 14.00", "up w"]
+
+
+# ------------------------------------------------------------------ going fast
+from hivemind import ledger  # noqa: E402
+
+
+def test_the_ledger_counts_each_second_once(monkeypatch):
+    clock = fakes.Clock()
+    monkeypatch.setattr(ledger, "time", clock)
+    L = ledger.Ledger()
+    clock.sleep(5)
+    with L("going to fields"):
+        clock.sleep(10)
+        with L("resets"):
+            clock.sleep(60)
+        clock.sleep(2)
+    assert L.text() == "1:17 = resets 1:00, going to fields 0:12, other 0:05"
+
+
+@pytest.mark.parametrize("setup,start,secs,left", [((0, 0, 300), 80, 82, 0), ((50, 15, 60), 60, 47, 15), ((50, 15, 60), 99, 62, 39)])
+def test_a_round_converts_only_part_of_the_bag(walker, monkeypatch, setup, start, secs, left):
+    g, ctl, clock = walker
+    t0 = clock.t
+    g.convert_from, g.convert_to, g.convert_most = setup
+    monkeypatch.setattr(g, "backpack", lambda: max(0, round(start - (clock.t - t0))))  # 1% a second
+    for name, v in dict(prompt="blue", at_hive=True).items():
+        monkeypatch.setattr(g, name, lambda _v=v: _v, raising=False)
+    assert g.convert() and clock.t - t0 <= secs + 1 and abs(g.backpack() - left) <= 1
+
+
+def test_a_bag_that_doesnt_empty_isnt_waited_for(walker, monkeypatch):
+    g, ctl, clock = walker
+    t0 = clock.t
+    g.convert_from, g.convert_to, g.convert_most = 50, 15, 60
+    monkeypatch.setattr(g, "backpack", lambda: 70)
+    for name, v in dict(prompt="blue", at_hive=True).items():
+        monkeypatch.setattr(g, name, lambda _v=v: _v, raising=False)
+    g.convert()
+    assert clock.t - t0 < 23
+
+
+@pytest.mark.parametrize("start,reward", [(0, 30), (40, 30)])
+def test_cogs_are_only_counted_when_there_can_be_a_drive(play, start, reward):
+    drives = {"White": {"on": True, "max": 0}, "Red": {"on": False}}
+    slow, quick = World({}, cogs=start), World({}, cogs=start)
+    play(slow, stopRound=6, buyDrives=True, drives=drives, fast=False)
+    play(quick, stopRound=6, buyDrives=True, drives=drives)
+    assert quick.bought == slow.bought and quick.bought, (quick.bought, slow.bought)  # not one drive fewer
+    assert quick.counted <= slow.counted
+    print(slow.counted, quick.counted)
+
+
+def test_a_round_is_only_given_up_when_nothing_is_in_the_bag_for_it():
+    goal = lambda kind, done: {"kind": kind, "done": done}
+    assert rbc.as_good_as_lost([goal("pollen", .3)], .5, 100)
+    assert not rbc.as_good_as_lost([goal("pollen", .3)], .5, 180) and not rbc.as_good_as_lost([goal("pollen", .4)], .7, 100)
+    assert not rbc.as_good_as_lost([goal("convert", 0)], 0, 100)
+    assert rbc.as_good_as_lost([goal("convert", 1), goal("pollen", 0)], .5, 100)
+
+
+def test_a_reset_is_taken_when_it_is_quicker(play, monkeypatch):
+    waits = []
+    monkeypatch.setattr(chain, "way", lambda at, goal, v, place=None, fly=0: (30.0, ()))
+
+    for quick, patience in ((True, 0), (False, 40)):
+        ctl = types.SimpleNamespace(cfg=lambda k, d=None, q=quick: q if k == "rbc.resetIfFaster" else True if k == "paths.noReset" else d,
+                                    where=lambda t: None)
+        g = types.SimpleNamespace(ctl=ctl, at=(0, 0), place="field:Rose", at_home=False, on_pad=lambda: False, backpack=lambda: 0,
+                                  speed=lambda: 30, patience=0)
+        monkeypatch.setattr(chain, "flies", lambda g: 0)
+        monkeypatch.setattr(chain, "to_cannon", lambda g, route: waits.append(g.patience) or True)
+        assert rbc.back_to_cannon(g, ctl, rbc.TO_ROBO)
+        assert waits[-1] == patience
+        g.backpack = lambda: 20  # between rounds: emptied by a reset now, or it fills up at the round's start
+        assert rbc.back_to_cannon(g, ctl, rbc.TO_ROBO) is (not quick)
+
+
+def test_one_hiccup_doesnt_end_the_night(monkeypatch):
+    ctl = control.Control(control.json.loads(control.json.dumps(control.DEFAULTS)), lambda *a: None, lambda *a: None)
+    ctl.data["rbc"].update(passes=3)
+    monkeypatch.setattr(ways, "install", lambda: None)
+    monkeypatch.setattr(control, "_online", lambda g, c, job: job())
+    script = iter([(True, 1), (False, 0), (True, 1), (False, 0), (False, 0)])
+    n = []
+
+    def run(g, c, passes):
+        ok, used = next(script)
+        n.append(ok)
+        c.spent += used
+        return {"ok": ok}
+    monkeypatch.setattr(rbc, "run", run)
+    assert control.challenge(None, ctl) == {"ok": False} and len(n) == 5
+    ctl.data["rbc"].update(allPasses=True, passes=0)
+    script = iter([(True, 1)] * 60 + [(False, 1)])
+    n.clear()
+    control.challenge(None, ctl)
+    assert len(n) == 61  # a pass spent on a challenge that went wrong: stop there
+
+
+def test_a_speed_upgrade_is_only_checked_once_a_session(runner, monkeypatch):
+    monkeypatch.setattr(pace, "check", REAL_CHECK)
+    g, ctl = runner.g, runner.ctl
+    monkeypatch.setattr(scan, "read_movespeed", lambda g, ctl, gear=None: (28.0, None))
+    pace.check(g, ctl)
+    assert pace.bought(g, "Stack Overflow") and abs(pace.base(g) - 21) < 0.01
+    pace.check(g, ctl)  # the game still says 28: it doesn't slow you down
+    assert abs(pace.base(g) - 28) < 0.01
+    pace.new_challenge(g)
+    assert not pace.bought(g, "Stack Overflow") and abs(pace.base(g) - 28) < 0.01
