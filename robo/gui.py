@@ -518,8 +518,8 @@ def main():
         if not paddle.load():
             root = tk.Tk()
             root.withdraw()
-            messagebox.showerror("Robo Macro", "The screen reader didn't start. " + ("Download RoboMacro.exe again."
-                                 if getattr(sys, "frozen", False) else "Delete the .venv folder and run RoboMacro.bat again.")
+            messagebox.showerror("Robo Macro", "The screen reader didn't start. Extract RoboMacro.zip again into a new folder "
+                                 "(or, if you installed Python yourself, delete the .venv folder), then start RoboMacro.bat."
                                  + f"\n\n{paddle._s.get('why')}")
             return
     root = tk.Tk()

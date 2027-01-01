@@ -1,15 +1,15 @@
 # Robo Macro
 
-**[Download RoboMacro.zip](https://github.com/gavinalviz-eng/RoboMacro/raw/main/RoboMacro.zip)** (91 MB, Windows)
+**[Download RoboMacro.zip](https://github.com/gavinalviz-eng/RoboMacro/raw/main/RoboMacro.zip)** (92 MB, Windows)
 
-If your antivirus blocks that one, use **[RoboMacro-no-exe.zip](https://github.com/gavinalviz-eng/RoboMacro/raw/main/RoboMacro-no-exe.zip)**. It has no exe in it: it runs the same macro with Python, which you install from python.org.
+It runs on the official, signed Python from python.org, which is in the zip, and has no exe of its own: antivirus programs often take a new, unsigned exe for a virus. If yours still blocks it, use **[RoboMacro-no-exe.zip](https://github.com/gavinalviz-eng/RoboMacro/raw/main/RoboMacro-no-exe.zip)**: the same macro with no program files at all. For that one you install Python from python.org yourself.
 
 A Bee Swarm Simulator macro that only does the Robo Bear Challenge. Windows only.
 
 ## Set up
 
-1. Right-click `RoboMacro.zip`, choose **Extract All**, and open the `RoboMacro` folder. Keep `RoboMacro.exe` and the `_internal` folder together. It needs nothing else installed. (With `RoboMacro-no-exe.zip` instead: extract it, install 64-bit Python 3.11 to 3.14 with "Add python.exe to PATH" ticked, then run `RoboMacro.bat`.)
-2. Double-click `RoboMacro.exe`. (Updating? Copy your old `settings` folder next to it first.) It makes a `settings` folder next to itself for your settings, the log and the pictures.
+1. Right-click `RoboMacro.zip`, choose **Extract All**, and open the `RoboMacro` folder. Keep everything in it together. It needs nothing else installed. (With `RoboMacro-no-exe.zip` instead: extract it and install 64-bit Python 3.11 to 3.14 with "Add python.exe to PATH" ticked.)
+2. Double-click `RoboMacro.bat`. (Updating? Copy your old `settings` folder next to it first.) It makes a `settings` folder next to itself for your settings, the log and the pictures.
 3. Open **Setup and path test**. Set your hive slot, movespeed, bee count, hive colour, glider and sprinkler.
 4. In the game: be at your own hive, normal PC layout, any window size of about 1920x1080, and own a Glider or Parachute.
 5. Click **Run path test**. It should end with PASSED for both Robo Bear and the drive shop.
