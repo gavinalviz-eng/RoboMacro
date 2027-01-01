@@ -22,7 +22,7 @@ class Lookout:
         self.g, self.ctl, self.model, self.on = g, ctl, model, False
         self.dodger = mechs.Dodger(room) if dodge else None
         self.seeker = seek.Seeker(hive, room) if model else None
-        self.chaser = mowers.Chaser(hunt, room) if hunt else None
+        self.chaser = mowers.Chaser(hunt, room) if hunt or dodge else None  # (without a hunt: only keeps out of their way)
         self.home, self.quiet = g._where(), 0.0
 
     def start(self):
@@ -67,7 +67,7 @@ class Lookout:
     def wants(self, keys):
         """Something to do right now? Asked many times a second while a leg is walked."""
         me = self.g._where()
-        if self.chaser and self.chaser.known:
+        if self.chaser and self.chaser.known and (self.chaser.hunt or self.chaser.danger(me)):
             return True
         return bool(self.dodger and self.dodger.step(keys, self._pos(me), me)
                     or self.seeker and time.time() > self.quiet and self.seeker.best(me, self._pos(me)))
@@ -75,8 +75,15 @@ class Lookout:
     def act(self, keys):
         """Step aside, go along with a Cogmower, or fetch tokens. The leg goes on afterwards."""
         if self.chaser and self.chaser.known:
-            self._chase()
-            return
+            if self.chaser.hunt:
+                self._chase()
+                return
+            k = self.chaser.danger(self.g._where())
+            if k:
+                if self.dodger:
+                    self.dodger.did(k, 2.6, count=False)
+                self.g.walk(2.6, [k])
+                return
         if self._aside(keys) or not self.seeker or time.time() <= self.quiet:
             return
         g, start, t0 = self.g, self.g._where(), time.time()
@@ -92,7 +99,7 @@ class Lookout:
         self.quiet = time.time() + 0.5
 
     def _chase(self):
-        """Stay by the Cogmowers until none is in sight (watch ends it when the goal or the group is done)."""
+        """Farm round the Cogmowers, out of their reach, until none is in sight (watch ends it when the goal or the group is done)."""
         g, start = self.g, self.g._where()
         while self.chaser.known:
             g.bag_sample()

@@ -3,7 +3,7 @@
 Round 10 wants ten of them, round 20 twenty, and those don't come to you: they wait in groups, and a group stays in its field
 (bee-swarm-simulator.fandom.com/wiki/Cogmower, read 2027-01-01). They come before the pollen: "Kill all ten before you think
 about pollen", and two hits can kill you (cixgaming.com's blue hive guide). A Cogmower doesn't aim; it goes straight on until
-the field's edge and only hurts in front of it, so the place beside or behind one is safe and the bees attack it from there."""
+the field's edge and only hurts in front of it, so a few tiles beside or behind one is safe and the bees attack it from there."""
 import math
 import time
 
@@ -17,7 +17,10 @@ LATE = 5, tuple(f for _, fs in GROUPS for f in fs) + ("Rose",)  # round 20: five
 ROUNDS = (10, 20)
 UNSEEN = 9.0  # seconds without one in sight and without a kill: none (left) in this field
 SCOUT = 2.0  # seconds a look around takes
-BESIDE = 2.6  # tiles from its middle: the bees go for it, its teeth don't reach you
+BESIDE, CLOSER = 5.5, 4.0  # tiles from its middle: near enough for the bees to go for it, out of reach of its teeth
+BEHIND = 3.0  # tiles behind you that the camera still shows well
+SLOW = 25.0  # seconds without a kill: CLOSER then, in case the bees don't reach it from there
+AWAY = 4.0    # never nearer than this to any of them
 
 
 def goal(todo, rnd):
@@ -52,6 +55,8 @@ def tour(here, groups, trip, last=None):
 class Hunt:
     """One round's search: which field next, and when it's done with one."""
     def __init__(self, rnd, usable=lambda f: True):
+        self.slow = False  # no kill for a while
+        self.farm = True  # pollen the quest wants grows in this field
         self.groups = [[n, [f for f in fs if usable(f)]] for n, fs in GROUPS] if rnd == 10 else [[LATE[0], [f]] for f in LATE[1] if usable(f)]
         self.left = [[n, list(fs)] for n, fs in self.groups]
         self.at, self.was, self.start, self.seen, self.came, self.again = None, None, 0, 0.0, 0.0, 0
@@ -77,6 +82,7 @@ class Hunt:
                 return None
             self.again, self.left = 1, [[n, list(fs)] for n, fs in self.groups]
         self.at = tour(self.was, self.left, trip, last) if len(self.left) <= 3 else min(options, key=lambda p: trip(self.was, p[1]))[1]
+        self.slow = False
         self.start, self.came, self.seen = kills, 0.0, 0.0
         return self.at
 
@@ -139,6 +145,7 @@ class Chaser:
     """Knows where the Cogmowers are and which way they go, and says where to stand so that the bees attack one."""
 
     def __init__(self, hunt, room=(6.0, 6.0)):
+        self.goal, self.been = None, []  # where it's going, and the last spots it farmed
         self.hunt, self.room, self.known = hunt, room, []  # known: [x, y, when, speed x, speed y], tiles in the world of your steps
 
     def look(self, img, me, t, down):
@@ -148,7 +155,7 @@ class Chaser:
             if at and math.hypot(*at) < 26:
                 self._add(me[0] + at[0], me[1] + at[1], t)
         self.known = [k for k in self.known if t - k[2] < 2.0]
-        if self.known:
+        if self.known and self.hunt:
             self.hunt.saw()
 
     def _add(self, x, y, t):
@@ -162,30 +169,53 @@ class Chaser:
                 old[i] += (max(-8.0, min(8.0, v)) - old[i]) * 0.4  # (each sight is off a little: smoothed)
             old[:3] = x, y, t
 
+    def _now(self, now):
+        """[(x, y, speed x, speed y)] where they should be by now."""
+        return [(x + vx * (now - t), y + vy * (now - t), vx, vy) for x, y, t, vx, vy in self.known]
+
     def spot(self, me, home, now=None):
-        """Where to stand now: beside the nearest one, or behind it when it's on its way. None: none in sight."""
+        """Where to go now: round the nearest one, clear of them all and never in front of one. With pollen to get here each spot is
+        a few steps on from the last ones, so that it goes on farming. None: none in sight."""
         if not self.known:
             return None
-        now = time.time() if now is None else now
-        x, y, t, vx, vy = min(self.known, key=lambda k: math.dist(k[:2], me))
-        x, y, v = x + vx * (now - t), y + vy * (now - t), math.hypot(vx, vy)
-        if v > 0.4:
-            sx, sy = x - vx / v * BESIDE, y - vy / v * BESIDE
-        else:
-            d = math.dist((x, y), me) or 1.0
-            sx, sy = x + (me[0] - x) / d * BESIDE, y + (me[1] - y) / d * BESIDE
-        return tuple(max(c - r, min(c + r, p)) for p, c, r in zip((sx, sy), home, self.room))
+        mobs = self._now(time.time() if now is None else now)
+        mx, my = min(mobs, key=lambda m: math.dist(m[:2], me))[:2]
+        close = self.hunt is not None and self.hunt.slow
+        beside, away = (CLOSER, AWAY - 1) if close else (BESIDE, AWAY)
+        farm = self.hunt is not None and self.hunt.farm
+        if farm and self.goal and math.dist(self.goal, me) < 1.3:
+            self.been = [*self.been, self.goal][-4:]
+
+        def cost(p):
+            c = math.dist(p, me)
+            for x, y, vx, vy in mobs:
+                v, d = math.hypot(vx, vy), math.dist(p, (x, y))
+                c += 40 * max(0.0, away + 0.5 - d)
+                if v > 0.4:
+                    ahead, side = ((p[0] - x) * vx + (p[1] - y) * vy) / v, abs((p[1] - y) * vx - (p[0] - x) * vy) / v
+                    c += 15 * (0 < ahead < 9 and side < 3)
+                # (the way there doesn't lead through one)
+                mid = (p[0] + me[0]) / 2, (p[1] + me[1]) / 2
+                c += 20 * max(0.0, away - math.dist(mid, (x, y)))
+            if my - p[1] > BEHIND:
+                c += 12  # (it would be off the bottom of the screen there)
+            return c + (sum(6 for b in self.been if math.dist(b, p) < 2.5) if farm else 0)
+        ring = [(mx + beside * math.cos(a), my + beside * math.sin(a)) for a in (i * math.pi / 8 for i in range(16))]
+        ring = [tuple(max(c - r, min(c + r, q)) for q, c, r in zip(p, home, self.room)) for p in ring]
+        self.goal = min(ring, key=cost)
+        return self.goal
 
     def danger(self, me, now=None):
-        """The key to step aside with when one is coming right at you, or None."""
-        now = time.time() if now is None else now
-        for x, y, t, vx, vy in self.known:
-            v = math.hypot(vx, vy)
-            if v < 0.4:
-                continue
-            dx, dy = me[0] - x - vx * (now - t), me[1] - y - vy * (now - t)
-            ahead, side = (dx * vx + dy * vy) / v, (dx * -vy + dy * vx) / v
-            if 0 < ahead < 2.0 + v * 1.2 and abs(side) < 2.2:
-                px, py = (-vy / v, vx / v) if side >= 0 else (vy / v, -vx / v)
+        """The key to step aside with when one is coming at you or too near, or None."""
+        for x, y, vx, vy in self._now(time.time() if now is None else now):
+            v, dx, dy = math.hypot(vx, vy), me[0] - x, me[1] - y
+            px = py = 0.0
+            if v >= 0.4:
+                ahead, side = (dx * vx + dy * vy) / v, (dx * -vy + dy * vx) / v
+                if 0 < ahead < 3.0 + v * 1.2 and abs(side) < 2.6:
+                    px, py = (-vy / v, vx / v) if side >= 0 else (vy / v, -vx / v)
+            if not (px or py) and math.hypot(dx, dy) < 2.9:
+                px, py = dx or 0.1, dy
+            if px or py:
                 return ("d" if px > 0 else "a") if abs(px) > abs(py) else ("s" if py > 0 else "w")
         return None

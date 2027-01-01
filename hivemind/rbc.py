@@ -1681,6 +1681,7 @@ def _play(g, ctl, quest, state):
                 if hunting and hunt.at == field:
                     kills = [(t, o["done"]) for t, o in mown]
                     grew = max((b[0] for a, b in zip(kills, kills[1:]) if b[1] > a[1]), default=0)
+                    hunt.slow = bool(hunt.came) and time.time() - max(hunt.came, grew) > mowers.SLOW
                     if hunt.nobody(grew):
                         hunt.empty()
                         raise _Enough(f"no Cogmowers (left) in {field}")
@@ -1728,6 +1729,10 @@ def _play(g, ctl, quest, state):
         threading.Thread(target=reader, daemon=True).start()
         if field != "hive":
             size = field_room(field)
+            if hunting:
+                hunt.farm = any(o.get("done", 0) < 1 and o["kind"] in ("pollen", "goo", "honey") and
+                                (o["field"] == field if o["field"] else fields.worth(field, o["colour"], state["hive"]) > 0.15) for o in todo)
+                ctl.log(f"Round {state['round']}: Cogmowers in {field}" + (", and pollen for the quest: farming round them" if hunt.farm else ""), "info")
             g.lookout = Lookout(g, ctl, state["hive"], size, ctl.cfg("rbc.dodge", True), seek.load(ctl.log), hunt if hunting else None).start()
         try:
             with spent(g, "collecting"):

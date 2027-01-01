@@ -120,7 +120,7 @@ class Dodger:
         k = max(DIRS, key=worth)
         return k if worth(k)[0] else None
 
-    def did(self, key, tiles, now=None):
+    def did(self, key, tiles, now=None, count=True):
         self.off[0] += DIRS[key][0] * tiles
         self.off[1] += DIRS[key][1] * tiles
-        self.rest, self.count = (now or time.time()) + REST, self.count + 1
+        self.rest, self.count = (now or time.time()) + REST, self.count + count

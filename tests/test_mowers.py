@@ -77,7 +77,7 @@ def test_the_real_chase_walks_to_one_and_ends_when_it_is_gone(monkeypatch):
     L.look()
     assert L.wants(["w"])
     L.act(["w"])
-    assert min(close) < 3.6 and sum(c < 4.2 for c in close) > 0.7 * len(close) and min(close) > 1.5, close[:20]
+    assert min(close) > 2.4 and sum(c < 6.8 for c in close) > 0.7 * len(close) and len(steps) > 12, close[:20]
     assert clock[0] < end + 5 and not L.wants(["w"]) and math.hypot(*me) < 1.5  # back in the pattern
 
 
@@ -148,14 +148,16 @@ def spot_of(rel, w=1920, h=1009):
     return w / 2 + right / deep * f, h / 2 - (ahead * s - drop * c) / deep * f
 
 
+@pytest.mark.parametrize("farm", [True, False])
 @pytest.mark.parametrize("seed", range(12))
-def test_it_stays_beside_them_and_is_hardly_hit(monkeypatch, seed):
+def test_it_farms_round_them_and_is_hardly_hit(monkeypatch, seed, farm):
     """Three Cogmowers roll through a field and bounce off its edges. Walking as the chaser says, 9 tiles a second."""
     rnd = random.Random(seed)
     room, me = (8.0, 6.0), [0.0, 0.0]
     mob = [[rnd.uniform(-7, 7), rnd.uniform(3, 6) * rnd.choice((-1, 1)), *(1.6 * f(a) for f in (math.cos, math.sin))]
            for a in (rnd.uniform(0, 6.28) for _ in range(3))]
     c, t, hits, near, key, until, ticks, safe = mowers.Chaser(mowers.Hunt(10), room), 1000.0, 0, 0, None, 0.0, 0, 0.0
+    c.hunt.farm, tiles = farm, set()
     monkeypatch.setattr(mowers, "find", lambda img: [p for p in (spot_of((m[0] - me[0], m[1] - me[1])) for m in mob) if 0 < p[0] < 1920 and 0 < p[1] < 1009])
     img = np.zeros((1009, 1920, 3), np.uint8)
     for i in range(1200):  # 60 s
@@ -179,11 +181,47 @@ def test_it_stays_beside_them_and_is_hardly_hit(monkeypatch, seed):
             dx = dy = 0
         me[0] += dx * 7 * 0.05
         me[1] += dy * 7 * 0.05
-        near += min(math.dist(me, m[:2]) for m in mob) < 5
+        gap = min(math.dist(me, m[:2]) for m in mob)
+        near, ticks = near + (gap < 8), ticks + (gap < 2)
+        tiles.add((round(me[0] / 2), round(me[1] / 2)))
         for m in mob:
             v = math.hypot(*m[2:])
             x, y = me[0] - m[0], me[1] - m[1]
             ahead, side = (x * m[2] + y * m[3]) / v, abs(-x * m[3] + y * m[2]) / v
             if 0.6 < ahead < 1.7 and side < 1.2 and t > safe:  # its teeth are in front of it
                 hits, safe = hits + 1, t + 1.0
-    assert near > 0.85 * 1200 and hits <= 4, (near / 1200, hits)
+    assert gap > 0
+    print('SIM', farm, 'near', round(near / 1200, 2), 'too near', round(ticks / 1200, 3), 'hits', hits, 'spots', len(tiles))
+    assert near > 0.85 * 1200 and hits <= 2 and ticks < 0.06 * 1200 and (not farm or len(tiles) >= 20), (near / 1200, hits, ticks, len(tiles))
+
+
+def test_out_of_their_way_in_every_other_round(monkeypatch):
+    """Without a hunt it only steps aside from one that comes at you, and goes on with its pattern."""
+    from hivemind import lookout
+    walked = []
+    g = types.SimpleNamespace(w=1920, h=1009, tilted=0, _where=lambda ago=0: (0.0, 0.0), walk=lambda n, k: walked.append((n, k)))
+    L = lookout.Lookout(g, None, room=(8.0, 8.0))
+    now = mowers.time.time()
+    L.chaser.known = [[5.0, -1.0, now, 2.0, 0.0]]  # going away
+    assert not L.wants(["w"])
+    L.chaser.known = [[-4.0, 0.5, now, 2.0, 0.0]]  # coming
+    assert L.wants(["w"])
+    L.act(["w"])
+    assert walked == [(2.6, ["w"])] and L.dodger.count == 0 and L.dodger.off != [0.0, 0.0]
+
+
+def test_looking_for_them_is_quick():
+    import time
+    img = picture([(700, 400)])
+    t0 = time.perf_counter()
+    for _ in range(10):
+        mowers.find(img)
+    assert (time.perf_counter() - t0) / 10 < 0.08
+
+
+def test_it_comes_closer_when_no_kill_comes():
+    c = mowers.Chaser(mowers.Hunt(10), (12.0, 12.0))
+    c.known = [[0.0, 0.0, 1000.0, 0.0, 0.0]]
+    far = math.hypot(*c.spot((9.0, 0.0), (0, 0), 1000.0))
+    c.hunt.slow = True
+    assert far == pytest.approx(mowers.BESIDE) and math.hypot(*c.spot((9.0, 0.0), (0, 0), 1000.0)) == pytest.approx(mowers.CLOSER)

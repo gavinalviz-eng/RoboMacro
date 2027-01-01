@@ -70,7 +70,7 @@ With "Prioritize bees that are in hive combos" on (**Challenge** tab), a bee tha
 
 ## Mechsquitos and tokens
 
-With "Dodge Mechsquito shots" on (**Challenge** tab), the macro watches for Mechsquitos while it gathers. One that hangs still is aiming, and it shoots at the spot where you are at that moment. So when you're walking along its line of fire, the macro takes a few steps to the side, and makes up for them later. It doesn't dodge while it places a sprinkler or uses items.
+With "Dodge Mechsquito shots and Cogmowers" on (**Challenge** tab), the macro watches for Mechsquitos while it gathers. One that hangs still is aiming, and it shoots at the spot where you are at that moment. So when you're walking along its line of fire, the macro takes a few steps to the side, and makes up for them later. It also steps out of the way of Cogmowers in every round. It doesn't dodge while it places a sprinkler or uses items.
 
 It can also go for the bees' tokens, the most important ones for your hive colour first. That needs a trained model that knows the tokens, and none comes with the macro. Put an `.onnx` file in `settings/models` and start again. The log then says `Tokens: using ...`.
 
@@ -85,7 +85,7 @@ While a round's clock runs it resets when that is quicker than walking. "Also re
 
 **Which field:** for each goal it weighs how much of that color grows in a field (and how big the flowers are) against the way there from where you are, Robo Bear or the last field, and takes the quickest order for the whole quest. White and blue, for example, is Pumpkin and then Pine Tree. It skips Rose, Spider and Stump unless the quest names them: the first two have mobs that kill you with only a few bees, and in Stump the bees attack the snail instead of collecting. When nothing counts for 45 seconds it tries another goal first.
 
-**Round 10 (and 20):** the quest wants 10 Cogmowers and a lot of pollen, and those Cogmowers don't come to you. They stand in three groups: 4 in Clover, Bamboo or Pineapple, 3 in Strawberry, Dandelion or Sunflower, and 3 in Cactus, Pumpkin or Pine Tree. The macro plans the quickest tour through those fields, looks around in each, stays beside the Cogmowers it finds (they only hurt in front of them) while your bees attack, and collects the pollen after the last one. To play it, set "End after finishing round" to 10 or more. Stingers help there: set them on the **Materials** tab.
+**Round 10 (and 20):** the quest wants 10 Cogmowers and a lot of pollen, and those Cogmowers don't come to you. They stand in three groups: 4 in Clover, Bamboo or Pineapple, 3 in Strawberry, Dandelion or Sunflower, and 3 in Cactus, Pumpkin or Pine Tree. The macro plans the quickest tour through those fields, looks around in each, stays a few tiles from the Cogmowers it finds and never in front of them while your bees attack. If pollen the quest wants grows in that field, it farms it while it walks around them. What's still missing it collects after the last one. To play it, set "End after finishing round" to 10 or more. Stingers help there: set them on the **Materials** tab.
 
 "Use every Robo Pass I have" keeps starting new challenges until the passes are gone. Otherwise it stops after "Robo Passes it may use".
 
