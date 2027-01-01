@@ -85,6 +85,8 @@ While a round's clock runs it resets when that is quicker than walking. "Also re
 
 **Which field:** for each goal it weighs how much of that color grows in a field (and how big the flowers are) against the way there from where you are, Robo Bear or the last field, and takes the quickest order for the whole quest. White and blue, for example, is Pumpkin and then Pine Tree. It skips Rose, Spider and Stump unless the quest names them: the first two have mobs that kill you with only a few bees, and in Stump the bees attack the snail instead of collecting. When nothing counts for 45 seconds it tries another goal first.
 
+**Round 10 (and 20):** the quest wants 10 Cogmowers and a lot of pollen, and those Cogmowers don't come to you. They stand in three groups: 4 in Clover, Bamboo or Pineapple, 3 in Strawberry, Dandelion or Sunflower, and 3 in Cactus, Pumpkin or Pine Tree. The macro plans the quickest tour through those fields, looks around in each, stays beside the Cogmowers it finds (they only hurt in front of them) while your bees attack, and collects the pollen after the last one. To play it, set "End after finishing round" to 10 or more. Stingers help there: set them on the **Materials** tab.
+
 "Use every Robo Pass I have" keeps starting new challenges until the passes are gone. Otherwise it stops after "Robo Passes it may use".
 
 A round finished within 3:45 gives extra cogs, so faster rounds also mean more drives. At the end of each challenge the log says where the time went.
@@ -102,8 +104,8 @@ Both dispensers stand behind the 30 Bee Gate, so you need 30 bees. Press "Test t
 ## Walking speed
 
 The macro holds the keys only as long as your speed calls for. It works that out like this:
-- **Your own speed:** at the start it reads Movespeed from the game's Settings menu, so a wrong number in the Setup tab does no harm. You can turn that off there.
-- **Buffs:** it looks at the buff icons about four times a second and counts Haste (each stack), Bear Morphs, Gummy Morph, Haste+, Oil, Super Smoothie and Mechsquito Toxin, also in the middle of a walk.
+- **Your own speed:** before each round, never in one, it reads Movespeed from the game's Settings menu, so a wrong number in the Setup tab does no harm. You can turn that off there.
+- **Buffs:** it looks at the buff icons about ten times a second while you walk, counts the steps taken before it noticed a change again with the right speed, and knows Haste (each stack), Bear Morphs, Gummy Morph, Haste+, Oil, Super Smoothie and Mechsquito Toxin, also in the middle of a walk.
 - **Robo Bear upgrades:** Client-Side, Overfit: Blue and Stack Overflow change your speed without an icon. When it buys one it counts that.
 - **Hasty Bee:** a gifted one makes you walk 15% faster, but in a challenge only while it is picked. The macro counts the bonus from the moment it picks a gifted Hasty Bee, and takes it off when your hive has one that isn't picked.
 - **Check:** the first time each of these comes up it reads your speed again at the start of the round, which takes a few seconds, and corrects itself when the game says something else.

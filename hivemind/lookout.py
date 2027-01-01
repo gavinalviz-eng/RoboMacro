@@ -4,7 +4,7 @@ import math
 import threading
 import time
 
-from . import mechs, seek
+from . import mechs, mowers, seek
 from .game import CAM_LAG, ground
 
 EVERY = 0.12  # seconds between two looks
@@ -18,14 +18,15 @@ def legs(dx, dy):
 
 
 class Lookout:
-    def __init__(self, g, ctl, hive="Blue", room=(6.0, 6.0), dodge=True, model=None):
+    def __init__(self, g, ctl, hive="Blue", room=(6.0, 6.0), dodge=True, model=None, hunt=None):
         self.g, self.ctl, self.model, self.on = g, ctl, model, False
         self.dodger = mechs.Dodger(room) if dodge else None
         self.seeker = seek.Seeker(hive, room) if model else None
+        self.chaser = mowers.Chaser(hunt, room) if hunt else None
         self.home, self.quiet = g._where(), 0.0
 
     def start(self):
-        if self.dodger or self.seeker:
+        if self.dodger or self.seeker or self.chaser:
             self.on = True
             threading.Thread(target=self._watch, daemon=True).start()
         return self
@@ -49,6 +50,8 @@ class Lookout:
         down = (lambda x, y, w, h, *_: ground(x, y, w, h)) if g.tilted else mechs.flat  # (Pine Tree is gathered looking down)
         if self.dodger:
             self.dodger.look(img, me, t, down)
+        if self.chaser:
+            self.chaser.look(img, me, t, down)
         if self.seeker:
             self.seeker.look(self.model(img), me, g.w, g.h, t, down)
 
@@ -64,11 +67,16 @@ class Lookout:
     def wants(self, keys):
         """Something to do right now? Asked many times a second while a leg is walked."""
         me = self.g._where()
+        if self.chaser and self.chaser.known:
+            return True
         return bool(self.dodger and self.dodger.step(keys, self._pos(me), me)
                     or self.seeker and time.time() > self.quiet and self.seeker.best(me, self._pos(me)))
 
     def act(self, keys):
-        """Step aside, or fetch tokens. The leg goes on afterwards."""
+        """Step aside, go along with a Cogmower, or fetch tokens. The leg goes on afterwards."""
+        if self.chaser and self.chaser.known:
+            self._chase()
+            return
         if self._aside(keys) or not self.seeker or time.time() <= self.quiet:
             return
         g, start, t0 = self.g, self.g._where(), time.time()
@@ -82,6 +90,28 @@ class Lookout:
         for n, k in legs(start[0] - me[0], start[1] - me[1]):  # back into the pattern
             g.walk(n, k)
         self.quiet = time.time() + 0.5
+
+    def _chase(self):
+        """Stay by the Cogmowers until none is in sight (watch ends it when the goal or the group is done)."""
+        g, start = self.g, self.g._where()
+        while self.chaser.known:
+            g.bag_sample()
+            me = g._where()
+            k = self.chaser.danger(me)
+            if k:
+                g.walk(2.6, [k])
+                continue
+            if self._aside([]):
+                continue
+            to = self.chaser.spot(me, self.home)
+            way = legs(to[0] - me[0], to[1] - me[1]) if to and math.dist(to, me) > 1.3 else []
+            if way:
+                g.walk(min(way[0][0], 2.5), way[0][1])  # (short: it may have turned round)
+            else:
+                self.ctl.sleep(0.1)
+        me = g._where()
+        for n, k in legs(start[0] - me[0], start[1] - me[1]):
+            g.walk(n, k)
 
     def _aside(self, keys):
         me = self.g._where()

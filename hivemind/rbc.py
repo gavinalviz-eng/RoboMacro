@@ -24,7 +24,7 @@ import numpy as np
 from robo import plan
 from robo import bees as bee_order
 
-from . import fields, mechs, pace, reconnect, seek, tasks, win
+from . import fields, mechs, mowers, pace, reconnect, seek, tasks, win
 from .ledger import spent
 from .lookout import Lookout
 
@@ -1196,6 +1196,11 @@ def next_step(todo, state, ctl, field=None):
         return "convert"
     if left and all(o["kind"] == "kill" and "mechsq" in o["text"].lower() for o in left) and not state.get("not_at_hive"):
         return "hive"
+    mow = mowers.goal(todo, state.get("round", 0))
+    if mow is not None:
+        f = hunt_field(todo, mow, state, ctl, field)
+        if f:
+            return f
     aim = state.get("aim")  # (the goal being worked on, and where: not another plan at every look)
     if aim and aim[0] < len(todo) and todo[aim[0]].get("done", 0) < 1 and todo[aim[0]].get("parked", 0) <= aim[2]:
         return aim[1]
@@ -1210,6 +1215,40 @@ def next_step(todo, state, ctl, field=None):
     if f == "Coconut" and crab_there() and not any(o["field"] == "Coconut" for o in left):
         f = "Spider"  # white pollen without the Coconut Crab (owner, 2026-12-16: it killed you 3 times in 90 s)
     return reachable(f, ctl)
+
+
+def hunt_field(todo, place, state, ctl, field):
+    """Rounds 10 and 20: the field to look for Cogmowers in, before any pollen. None: looked everywhere twice."""
+    h = state.get("hunt")
+    if not h:
+        bees = int(ctl.cfg("settings.beeCount", 50) or 50)
+        h = state["hunt"] = mowers.Hunt(state["round"], lambda f: fields.FLOWERS[f][0] <= bees)
+    here = field if field in fields.FLOWERS or field == "hive" else fields.ROBO
+    last = None
+    if not h.at:  # where the pollen will be: the tour ends near there
+        way = fields.plan([o for i, o in enumerate(todo) if i != place], here, ctl, state["hive"], state.get("speed") or 28)
+        last = way[0][1] if way else None
+    return h.field(todo, place, lambda a, b: fields.trip(a or here, b, ctl, state.get("speed") or 28), last)
+
+
+def scout(g, ctl, hunt):
+    """Just arrived in a field of the hunt: look ahead, then behind (the camera only shows a few tiles of that). True: a Cogmower
+    is in sight. Takes 2 seconds where there's none; a second time round it stays and looks while it collects instead."""
+    def seen():
+        for _ in range(3):
+            if mowers.find(g.shot(0, 0, g.w, g.h)):
+                hunt.saw()
+                return True
+            ctl.sleep(0.15)
+        return False
+    if seen():
+        return True
+    g.tap(".", 4)
+    try:
+        ctl.sleep(0.2)
+        return seen()
+    finally:
+        g.tap(",", 4)
 
 
 LEAD_AT = 0.5  # how far this field's goals are done when the linked alt is sent ahead to the next one
@@ -1438,7 +1477,7 @@ def _play(g, ctl, quest, state):
     died = False  # the last trip ended with dying: you're on the hive pad already
     unsure = {}  # field: how often the look from above didn't find it this round
     state["not_at_hive"] = False  # (no Mechsquitos came to the hive this round)
-    state["aim"] = None
+    state["aim"] = state["hunt"] = None
     state["hopeless"] = state["give_up"] = False  # (a new round: the last one's says nothing about it)
     state["used_round"], state["missing"], state["drives_used"] = {}, set(), {}  # what this round has used so far
 
@@ -1518,6 +1557,13 @@ def _play(g, ctl, quest, state):
                     # (after a straight way chain.go has looked already.) Not a reason to go back yet: the sprinkler tells next
                     unsure[field] = unsure.get(field, 0) + 1
             at = field
+            hunt = state.get("hunt")
+            if hunt and hunt.at == field and mowers.goal(todo, state["round"]) is not None and not stay:
+                hunt.arrived()
+                if not scout(g, ctl, hunt) and not hunt.again:
+                    ctl.log(f"Round {state['round']}: no Cogmowers in {field}", "info")
+                    hunt.empty()
+                    continue
         except Exception as e:
             if type(e).__name__ in _STOPS:
                 raise
@@ -1554,10 +1600,14 @@ def _play(g, ctl, quest, state):
             todo = merge(todo, p["objectives"])
             if getattr(getattr(ctl, "app", None), "link", None):
                 tell_alt(ctl, lead(todo, state, ctl, field))
+            if hunting:
+                i = mowers.goal(todo, state["round"])
+                if i is not None:
+                    mown.append((t, todo[i]))
             grown.append((t, sum(o.get("done", 0) for o in todo)))
             # The average pace of all goals: they're done one after another, and the last one alone always looked too slow
             pace = sum(o["done"] for o in todo) / max(1, len(todo)) / max(1, ROUND_SECS - last["left"]) * ROUND_SECS
-            state["give_up"] = state["round"] > 1 and as_good_as_lost(todo, pace, last["left"])
+            state["give_up"] = state["round"] > 1 and state["round"] not in mowers.ROUNDS and as_good_as_lost(todo, pace, last["left"])
             state["hopeless"] = pace < 0.95 and last["left"] < 150 and any(o["done"] < 1 for o in todo)
             want = plan.materials_due(ctl.cfg("rbc.materials", []), state, time.time())
             if state["goo"] and any(o["kind"] == "goo" and o.get("done", 0) < 1 for o in todo) and "Gumdrops" not in want \
@@ -1593,6 +1643,8 @@ def _play(g, ctl, quest, state):
         sample, seen = g.bag_sample, {"t": time.time(), "gone": 0, "swing": time.time(), "look": 0.0, "enough": 0,
                                       "bars": [], "died": False, "start": time.time(), "sure": time.time()}
         doubt = []  # the reason to look from above
+        hunt, mown = state.get("hunt"), []  # mown: (time, the Cogmower goal as it was)
+        hunting = bool(hunt) and hunt.at == field and mowers.goal(todo, state["round"]) is not None
         looks, grown = [], []  # sprinkler sights, and (time, how much of the quest is done)
 
         def watch():
@@ -1626,6 +1678,13 @@ def _play(g, ctl, quest, state):
             if time.time() - seen["look"] > 1:  # its sprinkler gone for long = out of the field (fell off an edge)
                 seen["look"] = time.time()
                 looks.append(sprinkler_near(g))
+                if hunting and hunt.at == field:
+                    kills = [(t, o["done"]) for t, o in mown]
+                    grew = max((b[0] for a, b in zip(kills, kills[1:]) if b[1] > a[1]), default=0)
+                    if hunt.nobody(grew):
+                        hunt.empty()
+                        raise _Enough(f"no Cogmowers (left) in {field}")
+                    return  # (chasing them it's away from the sprinkler)
                 still = [d for t, d in grown if t <= time.time() - PARK]
                 if still and time.time() - seen["start"] > PARK and left > 30 and grown[-1][1] - still[-1] < 0.004:
                     later = park(todo, field)
@@ -1657,7 +1716,7 @@ def _play(g, ctl, quest, state):
                     cameraTurns=0, sprinkler="Lower" if field in START_BACK else "Center",
                     sprinklerDist=START_BACK.get(field, 0), drift=True,
                     shiftLock=field not in FREE_LOOK)  # (owner, 2026-12-15) it also keeps the mouse off the buff icons, which took the clicks
-        if field == "Pine Tree" and g.field_model():
+        if field == "Pine Tree" and g.field_model() and not hunting:
             # Its own edges keep it in there, and leaving is noticed and walked back (the field model only knows Pine
             # Tree). The zigzag crept out to Pumpkin: trees stop its steps to the left, nothing those to the right
             # (owner, 2026-12-15).
@@ -1669,7 +1728,7 @@ def _play(g, ctl, quest, state):
         threading.Thread(target=reader, daemon=True).start()
         if field != "hive":
             size = field_room(field)
-            g.lookout = Lookout(g, ctl, state["hive"], size, ctl.cfg("rbc.dodge", True), seek.load(ctl.log)).start()
+            g.lookout = Lookout(g, ctl, state["hive"], size, ctl.cfg("rbc.dodge", True), seek.load(ctl.log), hunt if hunting else None).start()
         try:
             with spent(g, "collecting"):
                 why = patrol(g) if field == "hive" else g.gather("rbc")
@@ -1974,9 +2033,6 @@ def can_enhance(ctl, state):
 def finish_round(g, ctl, quest, state):
     """play() plus its bookkeeping. True = won; else state["why"] says what happened."""
     pace.in_round(g, True)
-    if pace.news(g) and not state.get("read_joined"):  # some seconds, once a session for each: now only the picked bees work
-        state["read_joined"] = state["joined"]
-        pace.check(g, ctl, learn=not state["joined"])
     won = play(g, ctl, quest, state)
     pace.in_round(g, False)
     if not won:
@@ -2029,7 +2085,7 @@ def _run(g, ctl, passes=0):
     used, best, why = 0, 0, ""
     drives = plan.drives_to_buy(ctl.cfg("rbc.drives", {})) if ctl.cfg("rbc.buyDrives", False) else ()
     state = {"hive": hive, "round": 0, "bees": [], "stop_round": stop_round, "keep_cogs": 0, "used_round": {}, "missing": set(), "drives_used": {}, "sold_out": set(), "cogs": 0, "bought": [], "best": 0, "why": "", "reserve": 0, "locked": "", "used_at": {}, "owned": {}, "drive_misses": 0, "goo": bool(ctl.cfg("rbc.gooQuests", True)),
-             "read_speed": not g.__dict__.get("measured"), "give_up": False, "joined": False,  # joined: a challenge from before, upgrades unknown
+             "give_up": False, "joined": False,  # joined: a challenge from before, upgrades unknown
              "try_drives": False,  # drives are known to be left
              "hopeless": False, "drives": drives, "save": bool(drives)}
     first = True
@@ -2040,9 +2096,9 @@ def _run(g, ctl, passes=0):
             keep_amulet(g, ctl)
             running = read_panel(g) if first and not menu_up(g) else None  # a round is on right now: straight into it
             if not running and not menu_up(g):  # between rounds: no clock running
-                if state["read_speed"] or state["round"] and not state["joined"] and pace.news(g):  # at the start, and once after a round
-                    state["read_speed"] = False
-                    pace.check(g, ctl, learn=bool(state["round"]))
+                # Before every round, and never in one: its clock doesn't wait for a menu (owner, 2027-01-01)
+                if state["round"] < stop_round and g.__dict__.get("speed_fails", 0) < 2:
+                    pace.check(g, ctl, learn=bool(state["round"]) and not state["joined"])
                 if state["drives"]:  # (only the drive shop needs to know: the menu shows them anyway)
                     # Looking takes some seconds: only when there can be enough for a drive (the bonus for a quick round
                     # isn't in what's known). None right after a challenge: its cogs are gone with it
@@ -2079,7 +2135,6 @@ def _run(g, ctl, passes=0):
                 ctl.spent = getattr(ctl, "spent", 0) + 1  # still known when a disconnect cuts this run short
                 state.update(round=0, bees=[], reserve=0, locked="", owned={}, sold_out=set())
                 tasks.mark("rbc_digital", 0)
-                state["read_speed"] |= state["joined"]
                 pace.new_challenge(g, state["joined"])
                 state["joined"] = False
             elif not state["round"]:

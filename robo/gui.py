@@ -361,7 +361,7 @@ class App:
         self.number(f, "Hive slot", "settings.hiveSlot", 1, 6, note="1 is next to the red cannon")
         self.number(f, "Movespeed without buffs", "settings.moveSpeed", 16, 60, 0.1, float,
                     note="In the game: Settings menu, Movespeed. Wrong = missed paths")
-        self.check(f, "Read my movespeed from the game when it starts", "settings.readSpeed")
+        self.check(f, "Read my movespeed from the game before each round", "settings.readSpeed")
         self.number(f, "How many bees you have", "settings.beeCount", 1, 50)
         self.choice(f, "Hive colour", "settings.hiveType", ("Blue", "Red", "White"))
         self.choice(f, "Glider", "settings.glider", ("Glider", "Parachute"))

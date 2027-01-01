@@ -613,11 +613,13 @@ class Game:
             use(where, field)
 
     def _buffs(self):
-        """(Haste stacks, Bear Morph name or None), re-read from the buff icons at most 4 times a second (while gathering
-        the helper does that, see _read_along: on a slow PC a reading took longer than the steps it's for)."""
+        """(Haste stacks, Bear Morph name or None), re-read from the buff icons 10 times a second. While you walk a helper does
+        that beside it (_read_along in a gather, _watch_speed elsewhere): on a slow PC a reading took longer than the steps
+        it's for. _changed_at: about when the last change really happened, for travel."""
         now = time.time()
-        if now - getattr(self, "_buff_t", 0) >= (1.5 if self._reading and threading.current_thread() is not self._reading else 0.25):
-            self._buff_t = now
+        helper = self._reading or (self._speedo if now < self._walk_until else None)
+        if now - getattr(self, "_buff_t", 0) >= (1.5 if helper and threading.current_thread() is not helper else 0.095):
+            before, self._buff_t = getattr(self, "_buff_t", 0), now
             try:
                 row = self.shot(0, self.offset() + V.ICON_ROW, self.w // 2, V.ICON)
                 if not hasattr(self, "_haste_seen"):
@@ -635,8 +637,17 @@ class Game:
                 held.update({x: now for x in others | ({"bear " + bear} if bear else set())})
                 still = {x for x, t in held.items() if now - t < 0.6}
                 self._toxin = V.toxin_stacks(row) or getattr(self, "_toxin", 1)
-                self._buff = (stacks, bear or next((x[5:] for x in still if x.startswith("bear ")), None),
-                              {x for x in still if not x.startswith("bear ")})
+                new = (stacks, bear or next((x[5:] for x in still if x.startswith("bear ")), None),
+                       {x for x in still if not x.startswith("bear ")})
+                what = (*new, self._toxin, self._haste_seen.get("icons", 0) >= 2)
+                was, self._buff_what = self.__dict__.get("_buff_what"), what
+                if was is not None and what != was:
+                    # Between the last look without it and this one: the middle. Gone: right after the last look that saw it
+                    gone = [t for x, t in held.items() if x not in still and now - t < 2]
+                    if was[0] and not stacks and hasattr(self, "_haste_last"):
+                        gone.append(self._haste_last[0])
+                    self._changed_at = min(gone) + 0.05 if gone else (max(before, now - 1.5) + now) / 2
+                self._buff = new
             except Exception as e:
                 if not getattr(self, "_buff_said", False):
                     self._buff_said = True
@@ -706,6 +717,7 @@ class Game:
         self.at_home = False
         self._count()  # (the keys may be down already: "down d / jump 0.1 / go 1")
         need, done, last = tiles * 4, 0.0, self.clock()
+        began, changed = last, self._changed_at
         # (not in a pattern between known edges: no walls there, 1 hit in 1,342 gathers, and each look costs a screenshot)
         watch = may_skip and self.ctl.cfg("settings.skipWhenBlocked", True) and tiles >= 3 and not (interruptible and self._rooms is not None)
         prev, still, next_look = None, 0.0, last + 0.5
@@ -716,8 +728,17 @@ class Game:
                 # Roblox crashed or closed: gathering went on for 71 s, its keys going to the window in front (2026-12-23)
                 if self.hwnd and not win.user32.IsWindow(self.hwnd):
                     raise NoRoblox("Roblox closed")
-                if v is None or need - done > v * 0.3:
-                    v = self.speed()
+                beside = self._watch_speed()
+                if v is None or beside or need - done > v * 0.3:
+                    was, v = v, self.speed()
+                    if self._changed_at != changed:
+                        # A buff came or went a moment ago: the steps since then were counted with the old speed
+                        changed = self._changed_at
+                        late = time.time() - changed - (self.clock() - last)
+                        late = max(-0.5, min(late, last - began, 1.5))
+                        if was and hop is None:
+                            done += (v - was) * late
+                            self._moved((v - was) * late / 4, v)
                 now = self.clock()
                 # (not with Haste, a morph...: they don't make the glider faster, so how far a hop goes isn't known then)
                 if glide and hop is None and max_hops > 0 and v <= GLIDE_MAX_V and abs(v - pace.base(self)) < 0.1 and need - done >= GLIDE_X * GLIDE_HOP * v + GLIDE_END * 4:
@@ -855,6 +876,31 @@ class Game:
     # _look: seconds a look takes. _lag: how much longer than at 60 fps the game takes to show or do something.
     # _reading: the thread that reads speed and bag meanwhile.
     _look, _lag, _reading = 0.05, 0.0, None
+
+    # Walking outside a gather: _speedo reads the buff icons beside it until _walk_until
+    _speedo, _walk_until, _changed_at = None, 0.0, 0.0
+
+    def _watch_speed(self):
+        """Called all through a walk: keeps the helper that reads your speed buffs 10 times a second going. True = it is."""
+        if self._reading:
+            return True
+        if not self.hwnd:  # (no game window: nothing to look at)
+            return False
+        self._walk_until = time.time() + 0.5  # (the next leg starts with a fresh reading then)
+        if not (self._speedo and self._speedo.is_alive()):
+            run = getattr(self.ctl, "run_ev", None)
+
+            def read():
+                idle = time.time()
+                while time.time() - idle < 20:
+                    if time.time() < self._walk_until and not self._reading:
+                        idle = time.time()
+                        if run is None or run.is_set():  # (paused: something else may be on the screen)
+                            self._buffs()
+                    time.sleep(0.02)
+            self._speedo = threading.Thread(target=read, daemon=True)
+            self._speedo.start()
+        return True
 
     def _read_along(self):
         """While gathering: Haste and the bag are read beside the walking, not in it, and once a minute how fast the game

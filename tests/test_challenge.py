@@ -8,6 +8,7 @@ from tests import fakes
 win = fakes.install()
 from hivemind import pace
 from hivemind import chain, game, optimize, rbc, reconnect, scan, tasks  # noqa: E402
+from hivemind import fields, mowers  # noqa: E402
 from robo import passes  # noqa: E402
 from robo import control, plan, ways  # noqa: E402
 
@@ -25,6 +26,7 @@ class World:
         self.life = set()  # drive colours used since the last reset
         self.reads, self.real_speed = [], 28.0
         self.over = False
+        self.mow, self.killed, self.kill_t, self.pollen = None, 0, None, 0.0  # mow: {field: Cogmowers there} in round 10
         self.counted = 0
 
     def count(self):
@@ -72,10 +74,10 @@ class FakeGame:
         self.run_path("w 1 w")
         if self.W.where == "robo":
             self.reset()  # as the real one: no way from there was taught
+        frm, self.W.where = self.W.where, field
         self.W.fields.append(field)
-        self.W.where = field
         chain.arrive(self, f"field:{field}")
-        self.clock_.sleep(15)
+        self.clock_.sleep(15 if self.W.mow is None else fields.trip(frm if frm in fields.FLOWERS else "hive", field, self.ctl))
 
     def gather(self, slot):
         while True:
@@ -134,11 +136,16 @@ def play(monkeypatch, tmp_path):
         monkeypatch.setattr(tasks, "TIMERS", tmp_path / "timers.json")
         monkeypatch.setattr(plan, "OWN_PATHS", tmp_path)
         monkeypatch.setattr(pace, "check", REAL_CHECK)
-        monkeypatch.setattr(scan, "read_movespeed", lambda g, ctl, gear=None: (world.reads.append(world.where) or world.real_speed, None))
         monkeypatch.setattr(scan, "account_file", lambda: tmp_path / "none.json")
         monkeypatch.setattr(chain, "_file", lambda: tmp_path / "chain.json")
         monkeypatch.setattr(ways, "FILE", tmp_path / "ways.json")
         monkeypatch.setattr(ways, "DEFAULTS", tmp_path / "none.json")
+
+        def read_speed(g, ctl, gear=None):
+            assert world.panel is None, "opened the Settings menu while a round's clock was running"
+            world.reads.append(world.where)
+            return world.real_speed, None
+        monkeypatch.setattr(scan, "read_movespeed", read_speed)
         looks = iter(world.above)  # what the look from above says, one after the other; then always yes
 
         def look(g, field, reach=12):
@@ -161,6 +168,9 @@ def play(monkeypatch, tmp_path):
         def read_menu(_):
             base = {"round": W.round, "cogs": W.cogs, "reroll": None, "start": None, "screen": W.menu}
             if W.menu == "quest":
+                if W.mow is not None and W.round == 10:
+                    q = [rbc.objective("Defeat 10 Cogmowers."), rbc.objective("Collect 60,000,000 Blue Pollen.")]
+                    return base | {"quests": [{"name": "Quest X", "objectives": q, "reward": 30, "at": ("quest", 0)}]}
                 q = [rbc.objective("Collect 50,000 Goo.")] if W.goo else [rbc.objective("Collect 60,000 Blue Pollen.")]
                 return base | {"quests": [{"name": "Quest A", "objectives": q, "reward": 30, "at": ("quest", 0)}]}
             if W.menu == "bee":
@@ -196,7 +206,18 @@ def play(monkeypatch, tmp_path):
             if W.panel is None:
                 return False
             gone = clock.time() - W.panel
-            if not W.slow and gone > 120:
+            if W.mow is not None and W.round == 10:
+                dt, W.kill_t = clock.time() - (W.kill_t or clock.time()), clock.time()
+                if W.mow.get(W.where, 0) > 0:
+                    W.fight = getattr(W, "fight", 0) + dt
+                    if W.fight > 8:
+                        W.fight, W.killed, W.mow[W.where] = 0, W.killed + 1, W.mow[W.where] - 1
+                elif W.killed == 10 and W.where == "Pine Tree":
+                    W.pollen += dt / 40
+                if W.pollen >= 1:
+                    W.panel, W.won10 = None, gone
+                    return False
+            elif not W.slow and gone > 120:
                 W.panel, W.cogs = None, W.cogs + 30
                 return False
             if gone > 300:
@@ -208,6 +229,10 @@ def play(monkeypatch, tmp_path):
             if not panel():
                 return None
             gone = clock.time() - W.panel
+            if W.mow is not None and W.round == 10:
+                return {"round": 10, "left": int(300 - gone), "cogs": W.cogs, "quit": ("quit", 0), "objectives": [
+                    dict(rbc.objective("Defeat 10 Cogmowers."), done=W.killed / 10),
+                    dict(rbc.objective("Collect 60,000,000 Blue Pollen."), done=min(0.99, W.pollen))]}
             t = "Collect 50,000 Goo." if W.goo else "Collect 60,000 Blue Pollen."
             return {"round": W.round, "left": int(300 - gone), "cogs": W.cogs, "quit": ("quit", 0),
                     "objectives": [dict(rbc.objective(t), done=0.1 if W.stray else min(0.99, gone / (600 if W.slow else 121)))]}
@@ -259,6 +284,7 @@ def play(monkeypatch, tmp_path):
                 W.bought.append(c)
                 W.items[f"{c} Drive"] = W.items.get(f"{c} Drive", 0) + 1
         g.click_at = click_at
+        monkeypatch.setattr(mowers, "find", lambda img: [(900, 500)] if W.round == 10 and W.mow and W.mow.get(W.where, 0) > 0 else [])
         put = lambda name, fn: monkeypatch.setattr(rbc, name, fn)
         for name, fn in dict(read_menu=read_menu, menu_up=lambda _: W.menu is not None, _click=click, _tap_at=lambda g, c, at: click(g, c, at, 0.2), _frame=lambda _: None,
                              _changed=lambda g, c, *a: clock.sleep(0.3) or True, panel_up=panel,
@@ -1344,6 +1370,54 @@ def test_buffs_that_come_and_go_in_the_middle_of_a_walk(runner):
     assert abs(S.go(80) - 80) < 1.5, S.gone
 
 
+@pytest.mark.parametrize("at", [0.07, 0.3, 0.55, 0.81, 1.2, 1.93])
+@pytest.mark.parametrize("first,then", [(0, 10), (10, 0), (3, 4), (4, 3), (5, 0), (0, 5)])
+def test_one_change_in_a_walk_costs_next_to_nothing(runner, at, first, then):
+    """Steps taken before a change was seen are counted again with the speed it really was."""
+    S, clock = runner, runner.g.clock
+    S.haste, t0 = first, clock()
+
+    def change():
+        S.haste = first if clock() - t0 < at else then
+    S.change = change
+    assert abs(S.go(60) - 60) < 0.45, S.gone
+
+
+def test_the_buffs_are_read_ten_times_a_second(runner, monkeypatch):
+    S, looks = runner, []
+    monkeypatch.setattr(V, "bear_morph", lambda row: looks.append(S.g.clock()) or None)
+    t0 = S.g.clock()
+    S.go(60)
+    assert len(looks) >= 6.5 * (S.g.clock() - t0), len(looks) / (S.g.clock() - t0)
+
+
+def test_the_helper_reads_beside_a_walk(monkeypatch):
+    """With real threads and time: readings that take 60 ms don't hold up the walk, and there are many a second."""
+    import threading
+    import time
+    from hivemind import game as G
+    monkeypatch.setattr(G, "time", time)
+    g, by = G.Game.__new__(G.Game), []
+    g.hwnd, g.ctl, g._buff_t = 1, types.SimpleNamespace(), 0
+
+    def shot(*a):
+        by.append(threading.current_thread())
+        time.sleep(0.06)
+    g.shot, g.offset, g.w = shot, lambda: 21, 1920
+    for name, v in dict(haste_stacks=3, bear_morph=None, speed_buffs=set(), toxin_stacks=None).items():
+        monkeypatch.setattr(V, name, lambda *a, _v=v: _v)
+    assert g.haste() == 3 and by == [threading.main_thread()]
+    t0, slowest = time.time(), 0
+    while time.time() - t0 < 1.5:
+        t = time.time()
+        g._watch_speed()
+        assert g.haste() == 3
+        slowest = max(slowest, time.time() - t)
+        time.sleep(0.01)
+    assert by.count(threading.main_thread()) == 1 and len(by) >= 8 and slowest < 0.05, (len(by), slowest)
+    g._walk_until = 0
+
+
 def test_a_morph_missed_for_one_look_still_counts(runner):
     S, looks = runner, iter(range(10 ** 6))
     monkey = V.bear_morph
@@ -1394,7 +1468,7 @@ def test_the_challenge_reads_the_speed_again_after_a_speed_upgrade(play):
     first = len(W.reads)
     V2 = World({}, cogs=40, offers=(("Credit", 6),))
     play(V2, stopRound=3, upgradeMode="pick", upgrades=["Credit"])
-    assert V2.reads == ["hive", "robo"] and first >= 2, (first, V2.reads)  # at the start, and with only the picked bees
+    assert first == 3 and len(V2.reads) == 3 and V2.reads[0] == "hive"  # before each of the three rounds
 
 
 def test_haste_while_teaching_a_way():
