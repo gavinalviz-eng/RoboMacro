@@ -1895,12 +1895,29 @@ class Game:
 
     def shift_locked(self):
         """True when the blue shift-lock icon is lit (bottom-left corner)."""
-        return V.find(self.shot(5, self.h - 54, 50, 50), "shiftlock", 2) is not None
+        img = self.shot(5, self.h - 54, 50, 50)
+        if V.find(img, "shiftlock", 2) is not None:
+            return True
+        # The screen turns red when you're hurt, the icon with it: it read as "off", so shift-lock was never switched off and
+        # the next trip walked and flew with it on (a player's Pepper trips, 2027-01-01). Look again with the red taken out.
+        a = np.asarray(img)[..., :3].astype(float)
+        for red in (0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.45):
+            b = (a - np.array((215, 0, 35)) * red) / (1 - red)
+            at = V.find(b, "shiftlock", 14)
+            # (plain blue, sky or water, fits everywhere; the icon only in its one place)
+            if at and V.find(b[at[1] + 4:, at[0] + 4:], "shiftlock", 14) is None and V.find(b[:, at[0] + 4:], "shiftlock", 14) is None:
+                return True
+        return False
 
     def shift_lock(self, on):
-        if self.shift_locked() != bool(on):
+        """Shift-lock on or off, looked at again after the press: a press the game missed is pressed again."""
+        for _ in range(3):
+            if self.shift_locked() == bool(on):
+                return
             self.tap("lshift")
             self.ctl.sleep(0.15)
+            if on:  # (an icon that can't be seen must not be switched on and off again)
+                return
 
     # ---------------------------------------------------------- hive
     def make_honey(self):
@@ -2942,7 +2959,11 @@ class Game:
                 self.close_menus()
         # Mouse to where the click is held BEFORE shift-lock: with shift-lock on, moving the mouse turns the camera
         # (2026-12-11: the owner's mouse was elsewhere and the move flicked the view up-left, under the ground).
-        win.mouse_move(self.x + 350, self.y + self.offset() + 100)
+        # Without it the mouse stays free: in the open middle, where no buff icon takes the clicks
+        if shift:
+            win.mouse_move(self.x + 350, self.y + self.offset() + 100)
+        else:
+            win.mouse_move(self.x + self.w // 2, self.y + int(self.h * 0.35))
         self.shift_lock(shift)
         self.ctl.status(f"Gathering · {field} · {pat} {size}×{width}")
         # what every pattern leg is timed with: too high and the legs fall short of the walls that re-align

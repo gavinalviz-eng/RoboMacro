@@ -28,7 +28,7 @@ def owned(g, ctl):
         if not box:
             return None
         y = rbc._to_item(g, ctl, box, NAME, [])
-        if y is None and tasks.last("item_at_" + NAME):  # it moved in the list: once more from the top
+        if y is None:  # it moved in the list, or a line was misread: once more, all the way down from the top
             tasks.mark("item_at_" + NAME, 0)
             y = rbc._to_item(g, ctl, box, NAME, [])
         n = 0 if y is None else next((c or 1 for t, c, ry in rbc._rows_now(g) if plan.same(t, NAME) and abs(ry - y) < 40), 1)
@@ -133,17 +133,21 @@ class Stock:
         return max(0, min(n, most - self.bought) if most else n) if ctl.cfg("rbc.buyPasses", False) else 0
 
     def fill(self, g, ctl, need):
-        """Before a challenge: get passes when there are none left, and the free one when it's ready. need: how many more
-        challenges there should be. False = certainly none left."""
-        if need <= 0 or self.off or not self.on(ctl):
+        """Before every challenge: count your passes in the Inventory, get some when there are none left, and the free one
+        when it's ready. need: how many more challenges there should be. False = certainly none left."""
+        if need <= 0:
             return True
         if rbc.panel_up(g.shot(*rbc._panel_box(g))) or rbc.menu_up(g):
             return True  # a challenge is open: finish that one first
-        if self.have is None:
-            self.have = owned(g, ctl)
-            if self.have is None:
-                ctl.log("Couldn't count your Robo Passes: going on without buying", "warn")
+        expected, now = self.have, owned(g, ctl)
+        if now is None:
+            ctl.log("Couldn't count your Robo Passes: going on without", "warn")
+            if expected is None:
                 return True
+            now = expected
+        self.have = now
+        if self.off or not self.on(ctl):
+            return now > 0 or bool(expected)  # (none, but there should be some: Robo Bear will tell)
         free = bool(ctl.cfg("rbc.freePass", False)) and self.have < MOST and tasks.due(PLACE, tasks.COLLECT[PLACE][1])
         if not free and (self.have or not self.to_buy(ctl, need)):
             return self.have > 0

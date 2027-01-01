@@ -15,7 +15,7 @@ DEFAULTS = {
                  "moveMethod": "Cannon", "glideStraights": True, "sprinkler": "Supreme", "sprinklerKey": 1,
                  "amuletKeepOld": True, "privateServer": "", "autoReconnect": True, "publicFallback": True,
                  "joinMethod": "Deeplink", "readSpeed": True},
-    "rbc": {"passes": 1, "allPasses": False, "freePass": False, "buyPasses": False, "buyPassesMost": 10, "fast": True, "resetIfFaster": False, "endAtRound": True, "stopRound": 9, "gooQuests": True, "hiveCombos": True, "dodge": True, "beeOrder": {},  # {hive colour: your order}, else robo/bees.py
+    "rbc": {"passes": 1, "allPasses": False, "freePass": False, "buyPasses": False, "buyPassesMost": 10, "resetIfFaster": False, "endAtRound": True, "stopRound": 9, "gooQuests": True, "hiveCombos": True, "dodge": True, "beeOrder": {},  # {hive colour: your order}, else robo/bees.py
             "upgradeMode": "pick", "upgrades": ["Multithread", "Credit", "Botnet", "Stack Overflow", "Optimize"],
             "cogsForUpgrades": 15,
             "buyDrives": True, "drives": {"White": {"on": True, "max": 0}, "Red": {"on": True, "max": 0},

@@ -122,7 +122,7 @@ def test_the_free_one(place):
 def test_off_means_nothing_changes(place):
     P = place(have=3, passes=2, buyPasses=False)
     P.play()
-    assert P.ctl.spent == 2 and not P.trips and not P.counts
+    assert P.ctl.spent == 2 and not P.trips and P.tickets == 1000
 
 
 def test_a_missed_way_is_tried_again_then_left(place):
@@ -144,3 +144,41 @@ def test_which_prompt_it_is():
     assert k("Use Free Robo Pass Dispenser") == "free" and k("Robo Pass Dispenser (21:29:45)") == "free"
     assert k("Spend 50 Tickets for a Robo Pass") == "paid" and k("Use Robo Pass Dispenser") == ""
     assert k("Talk to Robo Bear") is None and k("Buy Robo Pass for 99 Robux") is None and k("") is None
+
+
+def test_it_counts_before_every_challenge(place):
+    P = place(have=3, allPasses=True, buyPasses=False)
+    P.play()
+    assert P.ctl.spent == 3 and P.counts == 4 and not P.trips  # before each of the three, and once more: none left
+
+
+def test_a_wrong_zero_doesnt_end_the_run(place, monkeypatch):
+    P = place(have=3, passes=3, buyPasses=False)
+    reads = iter([3, 0, None])
+    monkeypatch.setattr(passes, "owned", lambda g, ctl: next(reads))
+    P.play()
+    assert P.ctl.spent == 3
+
+
+def test_it_scrolls_down_to_the_passes(monkeypatch):
+    """Down the list a page at a time, and again from the top when a line was misread."""
+    bag = [("Cog", 12), ("Ticket", 900), ("Gumdrops", 40), ("Coconut", 3), ("Glue", 9), ("Oil", 2), ("Robo Pass", 7), ("Star Jelly", 1)]
+    at, bad = [0], [1]
+    from hivemind import scan
+
+    def rows(g):
+        page = [(t, c, 200 + 90 * i) for i, (t, c) in enumerate(bag[at[0]:at[0] + 3])]
+        return [("Rxbq", c, y) if bad[0] and t == "Robo Pass" else (t, c, y) for t, c, y in page]
+
+    def top(*a):
+        at[0] = 0
+
+    def scroll(g, n, *box):
+        if at[0] == len(bag) - 3:
+            bad[0] = 0
+        at[0] = max(0, min(len(bag) - 3, at[0] - n))
+    for o, n, v in ((rbc, "_rows_now", rows), (rbc, "_open_inventory", lambda g, c: (160, 800)), (scan, "to_top", top), (scan, "scroll", scroll),
+                    (tasks, "last", lambda k: 0), (tasks, "mark", lambda *a: None)):
+        monkeypatch.setattr(o, n, v)
+    ctl = types.SimpleNamespace(status=lambda *a: None, sleep=lambda s: None, log=lambda *a: None)
+    assert passes.owned(types.SimpleNamespace(close_menus=lambda: None), ctl) == 7

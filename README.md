@@ -76,18 +76,22 @@ It can also go for the bees' tokens, the most important ones for your hive colou
 
 ## Going fast
 
-With "Go as fast as possible" on (**Challenge** tab), the macro:
+To save time, the macro:
 - converts only part of a full backpack while a round's clock runs, and leaves one that isn't half full alone. Between rounds it empties it.
 - counts your cogs in the Inventory only when there can be enough for a drive.
 - ends the challenge for its rewards when a round is as good as lost (it would need almost three times the pace).
 
-"Also reset when that is quicker than walking" is off at first: the macro then resets only when it has to, even when the walk takes up to 40 seconds longer. Switch it on for the most challenges per hour.
+While a round's clock runs it resets when that is quicker than walking. "Also reset between rounds" does the same there; off at first, so between rounds it resets only when it has to.
+
+**Which field:** for each goal it weighs how much of that color grows in a field (and how big the flowers are) against the way there from where you are, Robo Bear or the last field, and takes the quickest order for the whole quest. White and blue, for example, is Pumpkin and then Pine Tree. It skips Rose, Spider and Stump unless the quest names them: the first two have mobs that kill you with only a few bees, and in Stump the bees attack the snail instead of collecting. When nothing counts for 45 seconds it tries another goal first.
 
 "Use every Robo Pass I have" keeps starting new challenges until the passes are gone. Otherwise it stops after "Robo Passes it may use".
 
 A round finished within 3:45 gives extra cogs, so faster rounds also mean more drives. At the end of each challenge the log says where the time went.
 
 ## Robo Passes
+
+Before every challenge it opens your Inventory, scrolls to the Robo Passes and counts them; the log shows how many you have.
 
 **Challenge** tab: set how many Robo Passes it may use. **Robo Passes** tab: let it get more when you run out.
 - **Buy with tickets:** 50 tickets each, at most as many as you set each time you press Start. It buys only as many as it still may use, and you can hold 10.

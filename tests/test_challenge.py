@@ -8,6 +8,7 @@ from tests import fakes
 win = fakes.install()
 from hivemind import pace
 from hivemind import chain, game, optimize, rbc, reconnect, scan, tasks  # noqa: E402
+from robo import passes  # noqa: E402
 from robo import control, plan, ways  # noqa: E402
 
 
@@ -98,6 +99,15 @@ class FakeGame:
 
 
 REAL_CHECK = pace.check
+
+
+class Plenty:
+    """Robo Passes enough (counting them has its own tests)."""
+    def __init__(self, ctl):
+        pass
+
+    spent = lambda self, n: None
+    fill = lambda self, g, ctl, need: True
 
 
 @pytest.fixture(autouse=True)
@@ -503,6 +513,7 @@ def test_a_disconnect_never_spends_more_passes_than_allowed(trip, monkeypatch):
             raise game.NoRoblox("Disconnected")  # right after the pass was used
         return {"ok": True, "passes": passes, "msg": ""}
     monkeypatch.setattr(rbc, "run", run)
+    monkeypatch.setattr(passes, "Stock", Plenty)
     control.challenge(Map("hive"), trip)
     assert asked == [1, 0]
 
@@ -1431,10 +1442,12 @@ def test_a_bag_that_doesnt_empty_isnt_waited_for(walker, monkeypatch):
 
 
 @pytest.mark.parametrize("start,reward", [(0, 30), (40, 30)])
-def test_cogs_are_only_counted_when_there_can_be_a_drive(play, start, reward):
+def test_cogs_are_only_counted_when_there_can_be_a_drive(play, monkeypatch, start, reward):
     drives = {"White": {"on": True, "max": 0}, "Red": {"on": False}}
     slow, quick = World({}, cogs=start), World({}, cogs=start)
-    play(slow, stopRound=6, buyDrives=True, drives=drives, fast=False)
+    with monkeypatch.context() as m:
+        m.setattr(rbc, "BONUS", 10 ** 6)  # (always enough for a drive, as far as it knows: counts every time)
+        play(slow, stopRound=6, buyDrives=True, drives=drives)
     play(quick, stopRound=6, buyDrives=True, drives=drives)
     assert quick.bought == slow.bought and quick.bought, (quick.bought, slow.bought)  # not one drive fewer
     assert quick.counted <= slow.counted
@@ -1480,6 +1493,7 @@ def test_one_hiccup_doesnt_end_the_night(monkeypatch):
         c.spent += used
         return {"ok": ok}
     monkeypatch.setattr(rbc, "run", run)
+    monkeypatch.setattr(passes, "Stock", Plenty)
     assert control.challenge(None, ctl) == {"ok": False} and len(n) == 5
     ctl.data["rbc"].update(allPasses=True, passes=0)
     script = iter([(True, 1)] * 60 + [(False, 1)])

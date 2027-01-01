@@ -13,7 +13,7 @@ import numpy as np
 from .game import DIRS
 
 PITCH, BACK, FOV = 0.52, 28, 70  # the camera: tilted down (radians), studs behind you, degrees of view (as in meteor.py)
-SIDE = 1.75    # studs that shift-lock moves the camera to your right
+SIDE = LOCK_SIDE = 1.75    # studs that shift-lock moves the camera to your right
 NEAR = 24      # tiles: farther ones aren't minded
 STILL = 0.5    # seconds a Mechsquito has to hang still to count as aiming
 WOBBLE = 1.6   # tiles it may seem to move meanwhile (your own walking is taken out, but not perfectly)
