@@ -949,7 +949,9 @@ def prepare(g, ctl, m, state):
                 m = _wait_menu(g, ctl, 2)
                 continue
             _, combo, got, size = combo_bonus(b, state["bees"], stars, hive, left) if combos else (0, "", 0, 0)
+            pace.offered(g, m["bees"])
             if not picked or not _same(picked, m):  # (the click missed twice: it's the same choice again)
+                pace.picked(g, b)
                 state["bees"].append(b["name"])
                 if b["gifted"]:
                     stars.append(b["name"])
@@ -993,8 +995,7 @@ def prepare(g, ctl, m, state):
                 m = _choose(g, ctl, u["at"], m)
                 if m and m.get("cogs") is not None and cogs is not None and m["cogs"] < cogs:
                     ctl.log(f"Round {rnd} upgrade · {u['name']} for {cogs - m['cogs']} cogs", "info")
-                    if pace.bought(g, u["name"]):
-                        state["read_speed"] = True
+                    pace.bought(g, u["name"])
                     kind = helps(u, hive)
                     if kind:
                         state["owned"][kind] = state["owned"].get(kind, 0) + 1
@@ -1898,7 +1899,13 @@ def can_enhance(ctl, state):
 
 def finish_round(g, ctl, quest, state):
     """play() plus its bookkeeping. True = won; else state["why"] says what happened."""
-    if not play(g, ctl, quest, state):
+    pace.in_round(g, True)
+    if pace.news(g) and not state.get("read_joined"):  # some seconds, once a session for each: now only the picked bees work
+        state["read_joined"] = state["joined"]
+        pace.check(g, ctl, learn=not state["joined"])
+    won = play(g, ctl, quest, state)
+    pace.in_round(g, False)
+    if not won:
         _keep(g, "lost")
         state["why"] = f"round {state['round']} " + ("couldn't be won any more" if state.get("quit") else "ran out of time")
         state["best"] = max(state["best"], (state.get("end") or {}).get("rounds") or 0)  # also what was done before
@@ -1960,9 +1967,9 @@ def _run(g, ctl, passes=0):
             keep_amulet(g, ctl)
             running = read_panel(g) if first and not menu_up(g) else None  # a round is on right now: straight into it
             if not running and not menu_up(g):  # between rounds: no clock running
-                if state["read_speed"]:  # at the start, and after an upgrade that changes it
+                if state["read_speed"] or state["round"] and not state["joined"] and pace.news(g):  # at the start, and once after a round
                     state["read_speed"] = False
-                    pace.check(g, ctl)
+                    pace.check(g, ctl, learn=bool(state["round"]))
                 if state["drives"]:  # (only the drive shop needs to know: the menu shows them anyway)
                     # Looking takes some seconds: only when there can be enough for a drive (the bonus for a quick round
                     # isn't in what's known). None right after a challenge: its cogs are gone with it
@@ -2006,6 +2013,7 @@ def _run(g, ctl, passes=0):
                 state["joined"] = True
             with spent(g, "menus"):
                 quest = prepare(g, ctl, m, state)
+            pace.in_round(g, True)
             if state["round"] > stop_round:
                 ctl.log(f"Round {stop_round} is done: quitting the challenge for its rewards", "info")
                 for _ in range(8):  # the last chance this challenge: all that are left, one of each colour per reset

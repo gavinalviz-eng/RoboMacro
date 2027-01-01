@@ -1383,7 +1383,7 @@ def test_the_challenge_reads_the_speed_again_after_a_speed_upgrade(play):
     first = len(W.reads)
     V2 = World({}, cogs=40, offers=(("Credit", 6),))
     play(V2, stopRound=3, upgradeMode="pick", upgrades=["Credit"])
-    assert len(V2.reads) == 1 and first > 1, (first, V2.reads)
+    assert V2.reads == ["hive", "robo"] and first >= 2, (first, V2.reads)  # at the start, and with only the picked bees
 
 
 def test_haste_while_teaching_a_way():
@@ -1488,13 +1488,96 @@ def test_one_hiccup_doesnt_end_the_night(monkeypatch):
     assert len(n) == 61  # a pass spent on a challenge that went wrong: stop there
 
 
+class Legs:
+    """The game's side: how fast you really walk, by what's picked."""
+    hive_gifted, picked_gifted, whole_between, ups = True, False, False, {}
+    reads = 0
+
+    def __init__(self, g, ctl, monkeypatch):
+        self.g, self.ctl = g, ctl
+        g.__dict__.pop("measured", None)
+        monkeypatch.setattr(pace, "check", REAL_CHECK)
+        monkeypatch.setattr(scan, "read_movespeed", self.read)
+        pace.new_challenge(g)
+
+    def real(self, place):
+        whole = place == "out" or place == "between" and self.whole_between
+        return 28 / 1.15 ** (not self.hive_gifted) * (1 if (self.hive_gifted if whole else self.picked_gifted) else 1 / 1.15 if self.hive_gifted else 1) \
+            * (1 if whole else pace.factor(self.ups))
+
+    def read(self, g, ctl, gear=None):
+        self.reads += 1
+        v = round(self.real(self.place), 1)
+        self.quick = any(abs(v - x) <= 0.3 for x in gear)
+        return v, None
+
+    def round(self, bee=None, star=True):
+        g = self.g
+        if bee:
+            b = {"name": bee, "gifted": star}
+            pace.offered(g, [b])
+            pace.picked(g, b)
+        pace.in_round(g, True)
+        self.place = "in"
+        if pace.news(g):
+            pace.check(g, self.ctl)
+        assert abs(pace.base(g) / self.real("in") - 1) < 0.01, (pace.base(g), self.real("in"))
+        pace.in_round(g, False)
+        self.place = "between"
+        if pace.news(g):
+            pace.check(g, self.ctl)
+        assert abs(pace.base(g) / self.real("between") - 1) < 0.01, (pace.base(g), self.real("between"))
+
+    def start(self):
+        self.place, self.picked_gifted, self.ups = "out", False, {}
+        pace.new_challenge(self.g)
+        if not self.g.__dict__.get("measured"):
+            pace.check(self.g, self.ctl, learn=False)
+        assert abs(pace.base(self.g) / self.real("out") - 1) < 0.01, (pace.base(self.g), self.real("out"))
+
+
+@pytest.mark.parametrize("whole_between", [False, True])
+@pytest.mark.parametrize("hive,star_read", [(True, True), (True, False), (False, True)])
+def test_hasty_bee_counts_only_while_it_is_picked(runner, monkeypatch, hive, star_read, whole_between):
+    L = Legs(runner.g, runner.ctl, monkeypatch)
+    L.hive_gifted, L.whole_between = hive, whole_between
+    for n in range(3):
+        L.start()
+        L.round("Basic Bee")  # no Hasty Bee yet: slower when your hive has a gifted one
+        L.picked_gifted = hive
+        L.round("Hasty Bee", star=hive and star_read)
+        L.round("Basic Bee")
+        L.ups = {"Client-Side": 1}
+        pace.bought(L.g, "Client-Side")
+        L.round()
+        if n == 0:
+            first = L.reads
+    L.start()
+    assert first <= 6 and L.reads == first  # each thing is looked at once, then it's known
+    L.round("Hasty Bee", star=hive) if not hive else None
+
+
+def test_hasty_bee_without_reading_goes_by_the_star(runner, monkeypatch):
+    g = runner.g
+    pace.new_challenge(g)
+    pace.offered(g, [{"name": "Hasty Bee", "gifted": True}])
+    pace.in_round(g, True)
+    assert abs(pace.base(g) - 28 / 1.15) < 0.01 and abs(g.speed() - 28 / 1.15) < 0.01
+    pace.picked(g, {"name": "Hasty Bee", "gifted": True})
+    assert abs(g.speed() - 28) < 0.01
+    pace.new_challenge(g)
+    assert abs(g.speed() - 28) < 0.01
+
+
 def test_a_speed_upgrade_is_only_checked_once_a_session(runner, monkeypatch):
     monkeypatch.setattr(pace, "check", REAL_CHECK)
     g, ctl = runner.g, runner.ctl
     monkeypatch.setattr(scan, "read_movespeed", lambda g, ctl, gear=None: (28.0, None))
     pace.check(g, ctl)
-    assert pace.bought(g, "Stack Overflow") and abs(pace.base(g) - 21) < 0.01
+    pace.in_round(g, True)
+    pace.check(g, ctl)
+    assert pace.bought(g, "Stack Overflow") and abs(pace.base(g) - 21) < 0.01 and pace.news(g) == {"Stack Overflow"}
     pace.check(g, ctl)  # the game still says 28: it doesn't slow you down
     assert abs(pace.base(g) - 28) < 0.01
     pace.new_challenge(g)
-    assert not pace.bought(g, "Stack Overflow") and abs(pace.base(g) - 28) < 0.01
+    assert pace.bought(g, "Stack Overflow") and not pace.news(g) and abs(pace.base(g) - 28) < 0.01

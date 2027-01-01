@@ -1073,7 +1073,10 @@ def read_movespeed(g, ctl, gear=None):
     and any speed buff that's up. No waiting for buffs to run out (owner, 2026-12-09: too slow): the buffs
     showing are taken back out (Game.unbuffed: 41.6 with Haste x3 -> 32). The read only counts if the same
     buffs show before and after it (a Haste stack gained mid-read would be wrong). gear: see gear_speed.
+    gear may be several numbers: the likeliest, then others that would make sense too.
     Returns (speed, None) or (None, why)."""
+    gears = gear if isinstance(gear, tuple) else (gear,) if gear else ()
+    gear = gears[0] if gears else None
     g.refresh()
     try:
         # Scroll to Movespeed once, then re-read just the number between two buff checks until they agree
@@ -1097,7 +1100,7 @@ def read_movespeed(g, ctl, gear=None):
                 if len(stacks) > 1 and min(stacks) <= 2:
                     ctl.log(f"Movespeed {v} read with a Haste that didn't show: base speed {gear} (your gear)", "info")
                     return gear, None
-                sure = gear and abs(base - gear) <= 0.3
+                sure = any(abs(base - x) <= 0.3 for x in gears)
                 if not sure and (first is None or abs(base - first[1]) > 0.3):
                     first = time.time(), base
                 elif sure or time.time() - first[0] >= 21:

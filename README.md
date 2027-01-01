@@ -92,7 +92,9 @@ A round finished within 3:45 gives extra cogs, so faster rounds also mean more d
 The macro holds the keys only as long as your speed calls for. It works that out like this:
 - **Your own speed:** at the start it reads Movespeed from the game's Settings menu, so a wrong number in the Setup tab does no harm. You can turn that off there.
 - **Buffs:** it looks at the buff icons about four times a second and counts Haste (each stack), Bear Morphs, Gummy Morph, Haste+, Oil, Super Smoothie and Mechsquito Toxin, also in the middle of a walk.
-- **Robo Bear upgrades:** Client-Side, Overfit: Blue and Stack Overflow change your speed without an icon. When it buys one it counts that, and reads your speed again before the next round.
+- **Robo Bear upgrades:** Client-Side, Overfit: Blue and Stack Overflow change your speed without an icon. When it buys one it counts that.
+- **Hasty Bee:** a gifted one makes you walk 15% faster, but in a challenge only while it is picked. The macro counts the bonus from the moment it picks a gifted Hasty Bee, and takes it off when your hive has one that isn't picked.
+- **Check:** the first time each of these comes up it reads your speed again at the start of the round, which takes a few seconds, and corrects itself when the game says something else.
 
 ## Between rounds and at the end
 
