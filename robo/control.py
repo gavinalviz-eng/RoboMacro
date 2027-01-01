@@ -15,7 +15,7 @@ DEFAULTS = {
                  "moveMethod": "Cannon", "glideStraights": True, "sprinkler": "Supreme", "sprinklerKey": 1,
                  "amuletKeepOld": True, "privateServer": "", "autoReconnect": True, "publicFallback": True,
                  "joinMethod": "Deeplink", "readSpeed": True},
-    "rbc": {"passes": 1, "allPasses": False, "fast": True, "resetIfFaster": False, "endAtRound": True, "stopRound": 9, "gooQuests": True, "hiveCombos": True, "dodge": True, "beeOrder": {},  # {hive colour: your order}, else robo/bees.py
+    "rbc": {"passes": 1, "allPasses": False, "freePass": False, "buyPasses": False, "buyPassesMost": 10, "fast": True, "resetIfFaster": False, "endAtRound": True, "stopRound": 9, "gooQuests": True, "hiveCombos": True, "dodge": True, "beeOrder": {},  # {hive colour: your order}, else robo/bees.py
             "upgradeMode": "pick", "upgrades": ["Multithread", "Credit", "Botnet", "Stack Overflow", "Optimize"],
             "cogsForUpgrades": 15,
             "buyDrives": True, "drives": {"White": {"on": True, "max": 0}, "Red": {"on": True, "max": 0},
@@ -187,13 +187,18 @@ def challenge(g, ctl):
     """Challenge after challenge until the Robo Passes you allowed are used. A lost connection is rejoined, and an
     unfinished challenge is carried on; the passes already used still count."""
     from hivemind import rbc
-    from robo import ways
+    from robo import passes, ways
     ways.install()
+    stock = passes.Stock(ctl)
     allowed = 10 ** 6 if ctl.cfg("rbc.allPasses", False) else max(0, int(ctl.cfg("rbc.passes", 1) or 0))
     ctl.spent, bad, n = 0, 0, 0
     while True:
+        if not stock.fill(g, ctl, allowed - ctl.spent) and n:  # (the first time a challenge from before can still be open)
+            ctl.log("No Robo Passes left", "info")
+            return r
         before, began, n = ctl.spent, time.time(), n + 1
         r = _online(g, ctl, lambda: rbc.run(g, ctl, min(1, max(0, allowed - ctl.spent))))
+        stock.spent(ctl.spent - before)
         ctl.log(f"Challenge {n} took {(time.time() - began) / 60:.0f} minutes", "info")
         # One that went wrong without costing a pass gets another try: a single hiccup mustn't end the night
         bad = 0 if r["ok"] else bad + 1
@@ -218,6 +223,12 @@ def teach(field):
         ways.install()
         return ways.teach(g, ctl, field)[1]
     return job
+
+
+def test_passes(g, ctl):
+    from robo import passes, ways
+    ways.install()
+    return passes.test(g, ctl)
 
 
 def test_ways(g, ctl, goal=10, most=30):

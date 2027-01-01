@@ -29,7 +29,7 @@ class App:
         self._style()
         self.status = tk.StringVar(value="Ready")
         self._loading = False
-        self._vars = []
+        self._bound = {}
 
         bar = ttk.Frame(root, padding=(14, 12))
         bar.pack(fill="x")
@@ -45,7 +45,7 @@ class App:
         tabs = ttk.Notebook(root)
         tabs.pack(fill="both", expand=True, padx=14, pady=(0, 14))
         for name, build in (("Challenge", self.t_run), ("Bee priority", self.t_bees), ("Upgrades", self.t_upgrades), ("Materials", self.t_materials),
-                            ("Buy drives", self.t_drives), ("Setup and path test", self.t_setup),
+                            ("Buy drives", self.t_drives), ("Robo Passes", self.t_passes), ("Setup and path test", self.t_setup),
                             ("Travel", self.t_travel)):
             f = ttk.Frame(tabs, padding=16, style="Card.TFrame")
             tabs.add(f, text=name)
@@ -95,6 +95,8 @@ class App:
 
     def bind(self, var, path, cast=lambda v: v):
         """Keep a widget's variable and a setting the same; saved on every valid change."""
+        if path in self._bound:  # the same setting on a second tab: one variable for both, so they always show the same
+            return self._bound[path]
         d = self.cfg
         *way, last = path.split(".")
         for p in way:
@@ -108,7 +110,7 @@ class App:
                 return  # half typed
             control.save(self.cfg)
         var.trace_add("write", changed)
-        self._vars.append(var)
+        self._bound[path] = var
         return var
 
     def number(self, f, label, path, lo, hi, step=1, cast=int, note=""):
@@ -341,6 +343,20 @@ class App:
         ttk.Label(f, text="0 = no limit. Every drive also costs honey, and that price goes up with each one you buy.",
                   style="Dim.TLabel").pack(anchor="w", pady=8)
 
+    def t_passes(self, f):
+        self.head(f, "Get more Robo Passes", "When you run out, it goes to the dispensers behind the 30 Bee Gate, gets new ones and goes on.")
+        self.check(f, "Buy Robo Passes with tickets (50 tickets each)", "rbc.buyPasses")
+        self.number(f, "Most to buy each time you press Start", "rbc.buyPassesMost", 0, 200, note="0 = no limit. You can hold 10 at a time")
+        self.check(f, "Also take the free Robo Pass every 22 hours", "rbc.freePass")
+        ttk.Frame(f, style="Card.TFrame", height=10).pack()
+        self.head(f, "How many to use")
+        self.number(f, "Robo Passes it may use", "rbc.passes", 0, 50, note="The same number as on the Challenge tab")
+        self.check(f, "Use every Robo Pass I have, one challenge after the other", "rbc.allPasses")
+        ttk.Frame(f, style="Card.TFrame", height=10).pack()
+        self.head(f, "Path test", "Goes to both dispensers until it worked 10 times in a row. It never presses E there, so it costs "
+                  "no tickets. You need 30 bees to get through the gate.")
+        ttk.Button(f, text="Test the Robo Pass path", command=self.test_passes).pack(anchor="w")
+
     def t_setup(self, f):
         self.head(f, "Setup")
         self.number(f, "Hive slot", "settings.hiveSlot", 1, 6, note="1 is next to the red cannon")
@@ -446,6 +462,10 @@ class App:
 
     def test(self):
         if not self.ctl.go(control.test_ways, "The path test"):
+            self.status.set("Already running")
+
+    def test_passes(self):
+        if not self.ctl.go(control.test_passes, "The Robo Pass path test"):
             self.status.set("Already running")
 
     def hotkeys(self):

@@ -87,6 +87,14 @@ With "Go as fast as possible" on (**Challenge** tab), the macro:
 
 A round finished within 3:45 gives extra cogs, so faster rounds also mean more drives. At the end of each challenge the log says where the time went.
 
+## Robo Passes
+
+**Challenge** tab: set how many Robo Passes it may use. **Robo Passes** tab: let it get more when you run out.
+- **Buy with tickets:** 50 tickets each, at most as many as you set each time you press Start. It buys only as many as it still may use, and you can hold 10.
+- **Free one:** it takes the free pass when its 22 hours are over.
+
+Both dispensers stand behind the 30 Bee Gate, so you need 30 bees. Press "Test the Robo Pass path" first: it walks there until it worked 10 times in a row and never presses E. If the path misses for you, put your own in `settings/paths/Robo Pass.txt`.
+
 ## Walking speed
 
 The macro holds the keys only as long as your speed calls for. It works that out like this:
