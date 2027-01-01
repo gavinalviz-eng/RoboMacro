@@ -6,6 +6,15 @@ If your antivirus blocks that one, use **[RoboMacro-no-exe.zip](https://github.c
 
 A Bee Swarm Simulator macro that only does the Robo Bear Challenge. Windows only.
 
+## What's new (1.12.1)
+
+- **Round 10:** finds the Cogmowers, farms the pollen the quest needs while your bees attack them, and keeps its distance. Set "End after finishing round" to 10 or higher to play it.
+- **Quests:** reads the goals on the side panel better and leaves as soon as one is done.
+- **Fields:** picks the best field for the colour, counting how far away it is.
+- **Walking:** checks your speed buffs about 10 times a second, and reads Movespeed only before a round.
+- **Robo Passes:** counts how many you have before every challenge.
+- **Pepper:** shift lock turns off properly there.
+
 ## Set up
 
 1. Right-click `RoboMacro.zip`, choose **Extract All**, and open the `RoboMacro` folder. Keep `RoboMacro.exe` and the `_internal` folder together. It needs nothing else installed. (With `RoboMacro-no-exe.zip` instead: extract it, install 64-bit Python 3.11 to 3.14 with "Add python.exe to PATH" ticked, then run `RoboMacro.bat`.)
