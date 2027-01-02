@@ -384,6 +384,9 @@ class App:
         ttk.Label(f, text="It then resets only when it has to: there is no known way on foot (like from Robo Bear until it learned one), it "
                   "isn't sure where it is, a second drive of the same colour is due, or the round is running out of time.", style="Dim.TLabel", wraplength=780,
                   justify="left").pack(anchor="w", pady=(2, 14))
+        self.head(f, "Test going from field to field", "Goes to every field once without gathering, straight from one to the next, "
+                  "and writes in the log which ways work on your PC. Takes about 10 minutes and uses no Robo Pass.")
+        ttk.Button(f, text="Test field to field", command=self.test_fields).pack(anchor="w", pady=(0, 14))
         self.head(f, "Let it find the quickest ways by itself", "From Robo Bear it tries flying and walking to each field, checks from "
                   "above that it got there, times it, and keeps the quickest way that works twice. This can take a "
                   "few hours, and uses no Robo Pass. You can stop it: next time it goes on where it was.")
@@ -440,6 +443,11 @@ class App:
     # ---------------------------------------------------------------- doing things
     def show_taught(self):
         self.taught.set("Known from Robo Bear: " + (", ".join(f"{k} ({w['secs']:.0f} s)" for k, w in sorted(ways.known().items())) or "none yet"))
+
+    def test_fields(self):
+        from robo import ways
+        if not self.ctl.go(ways.test_fields, "Testing field to field"):
+            self.status.set("Already running")
 
     def learn(self, fields):
         if not self.ctl.go(control.learn(fields), "Finding the quickest ways"):

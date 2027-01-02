@@ -330,7 +330,7 @@ MISSES = 2
 
 def _file():
     from . import tasks
-    return tasks._file().with_name("chain.json")
+    return tasks._file().with_name("chain 2.json")  # (2: the first ones also counted unclear looks as misses, 2027-01-02)
 
 
 def _misses():
@@ -372,6 +372,26 @@ def paused(g):
     return getattr(g.ctl, "paused_total", 0)
 
 
+def pin(g):
+    """Your sprinkler is in the middle of the screen: you stand where you put it down. The steps that brought you back to it were
+    counted on top of steps that never took place, so after some minutes the count was far off (2027-01-02)."""
+    spr = getattr(g, "spr", None)
+    if spr and g.at and spr[1] == g.place:
+        g.at, g.pinned = spr[0], time.time() if spr[2] else 0.0
+
+
+def same_ground(field, at, mixes):
+    """The flowers around you are those of `field`, and of no other field near there. mixes: flowers() of a few pictures."""
+    mixes = [m for m in mixes if m is not None]
+    if len(mixes) < 3 or field not in FLOWERS:
+        return False
+    mix = np.median(mixes, 0)
+    off = lambda f: np.abs(mix - FLOWERS[f]).sum() / 2
+    near = [f for f, (x, z, a, b) in FIELDS.items() if f != field and f in FLOWERS
+            and max(abs(at[0] - x) - a / 2, abs(at[1] - z) - b / 2) < 30 * 4]
+    return off(field) <= 0.2 and all(off(f) > off(field) + 0.1 for f in near)
+
+
 def look(g, field, reach=12):
     """Put the count right from the field's outline, seen from above. False (and the place isn't known any more) when it
     isn't where it should be."""
@@ -382,13 +402,19 @@ def look(g, field, reach=12):
         g.tap("pgup", tilt)
         g.ctl.sleep(0.35)
     try:
-        seen, sure, at = [], [None, None], None
+        seen, sure, at, mixes = [], [None, None], None, []
         full = lambda p: tuple(b if a is None else a for a, b in zip(p, g.at))
         for n in range(6):  # (against a wall the camera is pushed up to you: turn it until it has room)
             if n > 1 or sure != [None, None]:
                 g.tap(".", 2)
                 g.ctl.sleep(0.25)
-            p, fit = where(g.shot(0, 0, g.w, g.h), field, g.at, g.yaw, reach)
+            img = g.shot(0, 0, g.w, g.h)
+            p, fit = where(img, field, g.at, g.yaw, reach)
+            if not p and reach < 20:  # further off than thought?
+                p, fit = where(img, field, g.at, g.yaw, 20)
+            if not p:
+                m = flat(DAYLIGHT[img] if vicious.night(img) else img)
+                mixes.append(flowers(m[(-Y[0] - 8) * S:(-Y[0] + 4) * S, (-X[0] - 8) * S:(-X[0] + 8) * S]))  # (around your feet)
             if p and fit < 0.76 + 0.014 * max(0, math.dist(full(p), g.at) / 4 - 3):
                 # (more the further off: other fields look a bit like it too) Not enough alone, but two sides may agree
                 weak, p = p, None
@@ -409,6 +435,13 @@ def look(g, field, reach=12):
         if tilt:
             g.tap("pgdn", tilt)
     off = math.dist(at, g.at) / 4 if at else 0
+    if not at and same_ground(field, g.at, mixes):
+        # Bubbles, flames or a wall hide the edges, but these are its flowers. Good enough to gather: the sprinkler and the
+        # quest tell soon. The way here isn't blamed, and the place is looked at again before going on
+        g.links = ()
+        note(g, f"{field}: can't see its edges, but the flowers around me are its own")
+        g.walked, g.place, g.known = 99.0, f"field:{field}", paused(g)
+        return True
     judge(g, bool(at))
     if at:
         note(g, f"{field}: {off:.1f} tiles off the count ({at[0] - g.at[0]:+.0f}, {at[1] - g.at[1]:+.0f} studs, fit {fit})")
@@ -459,9 +492,11 @@ def go(g, place, route="", turned=None):
         usual = min(usual, foot[0] + path_secs(route, v, 1, g.glides()))
     straight = way(g.at, place, v, g.place, flies(g))
     if not straight:
+        note(g, f"to {label(place)}: no way from here, by the usual way")
         return False
     secs = straight[0] + (LOOK if place.startswith("field:") and not (straight[1] and straight[1][-1][0].get("fly")) else 0)
     if secs > usual - 1 + getattr(g, "patience", 0):  # (Robo Macro: so much longer is fine too, to save a reset)
+        note(g, f"to {label(place)}: a reset is quicker (about {usual:.0f} s, {secs:.0f} s straight)")
         return False
     note(g, f"to {label(place)}: about {secs:.0f} s instead of {usual:.0f} s by the usual way")
     if not _set_off(g, straight[1], place):
@@ -505,7 +540,7 @@ def _set_off(g, plan, place):
         lost(g)
         return False
     bag = g.backpack()
-    if bag is not None and bag >= FULL:  # a reset empties it as well
+    if bag is not None and bag >= FULL and not getattr(g, "carry", False):  # a reset empties it as well
         return False
     start = in_field(g.at, g.place)
     g.ctl.status(f"Going straight on to {label(place)}")
@@ -518,9 +553,13 @@ def _set_off(g, plan, place):
     g.close_chat()
     g.shift_lock(False)
     beside = plan and g.walked < 40 and plan[0][0]["a" if plan[0][1] else "b"].startswith("field:")  # (looked at there: _follow)
+    at, sure = g.at, time.time() - getattr(g, "pinned", 0) < 30
     if g.walked > 15 and not (look(g, start) if start else beside):
-        lost(g)
-        return False
+        if not (start and sure):
+            lost(g)
+            return False
+        g.at, g.walked = at, 0.0
+        note(g, f"{label(start)}: going by where the sprinkler stands")
     if g.tilted:
         g.tap("pgdn", g.tilted)
         g.tilted = 0

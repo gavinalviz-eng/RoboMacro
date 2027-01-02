@@ -40,17 +40,20 @@ The macro resets only when it has to. It walks from field to field, and back to 
 - it leaves Robo Bear for a field it has no way to yet (see below),
 - it isn't sure where it is, or a path missed,
 - a drive is due and one was already used since the last reset (the game needs a reset in between),
-- the way on foot would take much longer, or the round is running out of time.
+- the backpack is more than 60% full (a reset empties it),
+- a reset is quicker than the way on foot. The log says each time why it reset.
 
 **Paths that come with it:** Rose, Pine Tree, Cactus, Pumpkin, Strawberry and Spider. They were recorded in the real game by the macro's owner. A path you teach yourself replaces the one that came with it. If one misses twice with your glider or speed, the macro leaves it out and resets instead.
 
 **Let it find the quickest ways:** open **Travel** and click **Find ways to all fields**. From Robo Bear it tries flying and walking to each field, the quickest option first. It checks from above that it landed in the right field, times it, and keeps the quickest way that works twice. It can also go through a nearer field when that's quicker. This can take a few hours and uses no Robo Pass. You can stop it, and it goes on from there next time. Do it on a private server without speed buffs.
 
+**Test going from field to field:** open **Travel** and click **Test field to field**. It goes to every field once without gathering, straight from one to the next, and the log says which ways work on your PC and which miss. It takes about 10 minutes and no Robo Pass.
+
 **Or show it a way yourself:** open **Travel**, pick a field and click **Teach it**. The macro goes to Robo Bear, then a green note at the top of the screen says it's your turn: go to the field with W A S D and Space, turn the camera only with the `,` and `.` keys, and stand still in the middle for 4 seconds. It checks the field, walks the way once by itself, and keeps it if that worked. Taught paths are in the `settings` folder, so they are still there after a restart. A path that misses twice in a row in a challenge is left out for three days; teach it again to use it sooner.
 
 **When a way misses,** the next try takes another one: on foot instead of by cannon, or the other way round.
 
-**Position check:** when it lands in a field it looks at the ground from above and matches it with the map. While it gathers it keeps watching for your sprinkler and for the quest going up. With no sign of either for 14 seconds it looks from above again, and goes back if it's in the wrong place. The line under the buttons shows what it sees.
+**Position check:** when it lands in a field it looks at the ground from above and matches it with the map. While it gathers it keeps watching for your sprinkler and for the quest going up. Your Supreme sprinkler also keeps its count of where you stand right. If bubbles or walls hide a field's edges, it goes by the colours of the flowers around you. With no sign of the sprinkler or the quest for 14 seconds it looks from above again, and goes back if it's in the wrong place. The line under the buttons shows what it sees.
 
 **Sprinkler:** pick yours and its hotbar slot in **Setup and path test**. It's placed at the start of every gather, and placed again if it doesn't show.
 

@@ -304,6 +304,53 @@ def keep(g, ctl, field, new):
     return ok
 
 
+def tour(v, bees):
+    """The order for testing the ways from field to field: every field once, always on to the nearest that can be walked to."""
+    from hivemind import chain, fields
+    left = [f for f in chain.COLOURS if fields.FLOWERS.get(f, (99,))[0] <= bees]
+    out = ["Sunflower"]
+    left.remove("Sunflower")
+    while left:
+        here = f"field:{out[-1]}"
+        secs = {f: w[0] for f in left for w in [chain.way(tuple(chain.PLACES[here][:2]), f"field:{f}", v, here, bees)] if w}
+        out.append(min(secs, key=secs.get) if secs else left[0])
+        left.remove(out[-1])
+    return out
+
+
+def test_fields(g, ctl):
+    """Go from field to field without gathering, and say for each way whether it works on this PC. No Robo Pass."""
+    from hivemind import chain, pace
+    from hivemind.game import TO_FIELD
+    install()
+    pace.check(g, ctl)
+    order, good, bad = tour(g.speed(), chain.flies(g)), [], []
+    here = None
+    for n, f in enumerate(order):
+        if here:
+            way = f"{here} to {f}"
+            if not chain.way(tuple(chain.PLACES[f"field:{here}"][:2]), f"field:{f}", g.speed(), f"field:{here}", chain.flies(g)):
+                ctl.log(f"{way}: no way on foot, so with a reset", "info")
+            else:
+                ctl.where(f"Testing {way} ({n} of {len(order) - 1})")
+                t0, g.patience = time.time(), 999
+                try:
+                    ok = bool(g.at) and chain.go(g, f"field:{f}", TO_FIELD[f])
+                finally:
+                    g.patience = 0
+                (good if ok else bad).append(way)
+                ctl.log(f"{way}: works ({time.time() - t0:.0f} s)" if ok else f"{way}: MISSED", "ok" if ok else "warn")
+                if ok:
+                    here = f
+                    continue
+        g.reset()
+        g.goto_field(f)
+        here = f if g.at and chain.look(g, f) else None
+        if not here:
+            ctl.log(f"Couldn't make sure that this is {f}", "warn")
+    return f"{len(good)} of {len(good) + len(bad)} ways from field to field work" + (". Missed: " + ", ".join(bad) if bad else "")
+
+
 def learn(g, ctl, fields):
     """Find the quickest way from Robo Bear to each of these fields: try them, the quickest first, until nothing quicker is
     left. What was tried is remembered, so it can be stopped and goes on there next time."""

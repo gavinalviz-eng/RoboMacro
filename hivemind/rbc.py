@@ -1352,11 +1352,26 @@ def straight_on(g, ctl, state, drives, left=ROUND_SECS):
     """Begin the next trip where you stand instead of with a reset. A reset is only for when it has to be: nobody knows where
     you are, or a drive is waiting that only works again after one. A full bag is carried home on foot while there's time."""
     from . import chain
-    if not (chain.on(g) and getattr(g, "at", None)) or drives and state.get("drive_life") == g.lives:
+    if not chain.on(g):
         return False
-    if (g.backpack() or 0) < chain.FULL:
+    why = "not sure where I am" if not getattr(g, "at", None) else \
+        "a drive needs it" if drives and state.get("drive_life") == g.lives else ""
+    if why:
+        ctl.log(f"Resetting first: {why}", "info")
+        return False
+    if (g.backpack() or 0) < chain.FULL or getattr(g, "carry", False):
         return True
+    if quick_reset(ctl, True):
+        ctl.log("Resetting first: the backpack is filling up, and that empties it", "info")
     return not quick_reset(ctl, True) and left > 150 and empty_on_foot(g, ctl)
+
+
+KEEP_ON = 4  # seconds longer than a reset that a straight way to the next field may take while a round's clock runs
+
+
+def gathered_here(grown, looks):
+    """The quest went up in this field and the sprinkler showed: no doubt that it was the right one."""
+    return len(grown) > 1 and grown[-1][1] - grown[0][1] >= 0.02 and sum(looks[-20:]) >= 2
 
 
 def empty_on_foot(g, ctl):
@@ -1514,7 +1529,10 @@ def _play(g, ctl, quest, state):
         doing = "converting" if convert else "fighting at the hive" if field == "hive" else field
         ctl.status(f"Robo Bear Challenge · round {state['round']} · {doing}")
         # So many seconds longer than a reset may a straight way take: fewer when the round is nearly over
-        g.patience = 0 if quick_reset(ctl, True) else 40 if last["left"] - (time.time() - last["t"]) > 150 else 5
+        # (a few in any case: walking on keeps your buffs, and a reset's time is only a guess)
+        g.patience = KEEP_ON if quick_reset(ctl, True) else 40 if last["left"] - (time.time() - last["t"]) > 150 else 5
+        # Fighting Cogmowers needs no room in the backpack: no reset between their fields just to empty it
+        g.carry = bool(state.get("hunt")) and state["hunt"].at == field
         stay = state.pop("want", None) and at == field and not convert  # items used mid-field: go on right here
         try:
             if convert and at:  # on foot: a reset loses the pollen (owner; 1,141,152 carried, 34,000 counted, 2026-12-16)
@@ -1535,7 +1553,7 @@ def _play(g, ctl, quest, state):
             if convert:
                 convert_at_hive(g, ctl, min(150, last["left"]), lambda: not panel_up(g.shot(*_panel_box(g))))
                 continue  # the panel says what's still missing: back for that and 20% more
-            if (g.backpack() or 0) >= 60:  # converting costs round time: only when it helps
+            if (g.backpack() or 0) >= 60 and not (g.carry and getattr(g, "at", None)):  # converting costs round time: only when it helps
                 g.convert()
             if look() is None:
                 return won()
@@ -1765,6 +1783,9 @@ def _play(g, ctl, quest, state):
                 g.at, at = None, None
             else:  # right here after all (or the look can't tell): a new sprinkler, which the game refuses outside a field
                 state["want"] = state.get("want") or ["nothing"]
+        elif not died and at == field and field in fields.FLOWERS and not getattr(g, "at", None) and gathered_here(grown, looks):
+            # The look from above couldn't tell, but the quest went up and the sprinkler stood there: this is the field
+            g.at, g.place, g.walked, g.known = tuple(chain.PLACES[f"field:{field}"][:2]), f"field:{field}", 99.0, chain.paused(g)
         if [n for n in state.get("want") or () if n != "nothing"]:
             use_items(g, ctl, state["want"], state)
         left = last["left"] - (time.time() - last["t"])

@@ -1716,7 +1716,10 @@ class Game:
                 break
             self.ctl.sleep(0.25)
             p = self.locate_sprinkler()
+        from . import chain
         if p is None or (box_x[0] <= p[0] <= box_x[1] and box_y[0] <= p[1] <= box_y[1]):
+            if p is not None:
+                chain.pin(self)
             return None
         start, t0 = p, time.time()
         dbg = getattr(self, "drift_debug", None)  # test scripts: a folder for a picture of each correction
@@ -1755,6 +1758,8 @@ class Game:
         finally:
             for k in held:
                 win.key_up(k)
+        if p is not None and box_x[0] <= p[0] <= box_x[1] and box_y[0] <= p[1] <= box_y[1]:
+            chain.pin(self)
         return start, p, round(time.time() - t0, 1)
 
     def walk(self, tiles, keys, glide=False, max_hops=99, interruptible=False):
@@ -2888,8 +2893,11 @@ class Game:
         """Put your sprinkler (or all of them) down here and make sure of it. Raises Lost when the game says this isn't a
         field: the surest sign of being in the wrong place."""
         kind = self.ctl.cfg("settings.sprinkler", "Supreme")
+        self.spr = None
         if kind not in self.SPRINKLERS:
             return
+        if getattr(self, "at", None):  # where it stands on the map, and whether that's sure (chain.pin)
+            self.spr = self.at, getattr(self, "place", None), getattr(self, "walked", 0) < 60
         key, legs = str(self.ctl.cfg("settings.sprinklerKey", 1)), self.SPRINKLERS[kind]
         from . import rbc
         for n in range(3):

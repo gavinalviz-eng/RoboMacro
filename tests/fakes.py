@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 def install():
     import sys
     if isinstance(getattr(sys.modules.get("hivemind.win"), "events", None), list):
-        return  # (a second fake Windows would leave the game with the first)
+        return sys.modules["hivemind.win"]  # (a second fake Windows would leave the game with the first)
     events = []
     win = types.ModuleType("hivemind.win")
     win.held, win.events = set(), events

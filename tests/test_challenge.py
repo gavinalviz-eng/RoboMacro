@@ -567,14 +567,14 @@ def test_a_full_bag_is_carried_home_not_reset(play, monkeypatch):
 
 
 def test_a_drive_only_needs_a_reset_after_one_was_used():
-    ctl = types.SimpleNamespace(cfg=lambda k, d=None: d)
+    ctl = types.SimpleNamespace(log=lambda *a: None, cfg=lambda k, d=None: d)
     g = types.SimpleNamespace(at=(-337, -185), backpack=lambda: 10, ctl=ctl, lives=4)
     assert rbc.straight_on(g, ctl, {}, True) and rbc.straight_on(g, ctl, {"drive_life": 3}, True)
     assert not rbc.straight_on(g, ctl, {"drive_life": 4}, True)
 
 
 def test_a_taught_way_leaves_robo_bear_without_a_reset(play, monkeypatch):
-    g = types.SimpleNamespace(at=(-633, 60), backpack=lambda: 10, ctl=types.SimpleNamespace(cfg=lambda k, d=None: d))
+    g = types.SimpleNamespace(at=(-633, 60), backpack=lambda: 10, ctl=types.SimpleNamespace(log=lambda *a: None, cfg=lambda k, d=None: d))
     assert rbc.straight_on(g, g.ctl, {}, False)
     g.at = None
     assert not rbc.straight_on(g, g.ctl, {}, False)
