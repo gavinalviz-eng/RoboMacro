@@ -12,6 +12,7 @@ FIELDS = ("Pine Tree", "Rose", "Cactus", "Pumpkin", "Strawberry", "Spider", "Bam
 
 BG, CARD, FG, DIM, ACC, FIELD = "#15181d", "#1e2229", "#e8eaed", "#9aa3ad", "#4dd650", "#2a2f38"
 KIND = {"ok": "#6fe073", "warn": "#ffc65c", "err": "#ff7b72", "info": "#c5cbd3"}
+NO_SLOT = "Pick a slot"
 
 
 class App:
@@ -42,7 +43,7 @@ class App:
         self.where = tk.StringVar(value="Position check: waiting for the macro to start")
         ttk.Label(root, textvariable=self.where, style="Status.TLabel").pack(anchor="w", padx=16, pady=(0, 8))
 
-        tabs = ttk.Notebook(root)
+        tabs = self.tabs = ttk.Notebook(root)
         tabs.pack(fill="both", expand=True, padx=14, pady=(0, 14))
         for name, build in (("Challenge", self.t_run), ("Bee priority", self.t_bees), ("Upgrades", self.t_upgrades), ("Materials", self.t_materials),
                             ("Buy drives", self.t_drives), ("Robo Passes", self.t_passes), ("Setup and path test", self.t_setup),
@@ -142,6 +143,15 @@ class App:
         self.number(f, "End after finishing round", "rbc.stopRound", 1, 99, note="Then it quits and claims the rewards")
         self.check(f, "Also reset between rounds when that is quicker than walking", "rbc.resetIfFaster")
         self.check(f, "Take goo quests (uses Gumdrops on them)", "rbc.gooQuests")
+        row = ttk.Frame(f, style="Card.TFrame")
+        row.pack(fill="x", pady=3)
+        ttk.Label(row, text="Hotbar slot of your Gumdrops", style="Card.TLabel", width=34).pack(side="left")
+        v = self.bind(tk.StringVar(), "rbc.gumdropSlot", lambda t: int(t) if t.isdigit() else 0)
+        if v.get() == "0":
+            v.set(NO_SLOT)
+        ttk.Combobox(row, values=(NO_SLOT, *"1234567"), state="readonly", width=10, textvariable=v).pack(side="left")
+        ttk.Label(row, text="Needed for goo quests. It presses that key, so no opening the inventory", style="Dim.TLabel", wraplength=310,
+                  justify="left").pack(side="left", padx=10)
         self.check(f, "Prioritize bees that are in hive combos", "rbc.hiveCombos")
         self.check(f, "Dodge Mechsquito shots and Cogmowers", "rbc.dodge")
         ttk.Label(f, text="Log", style="Head.TLabel").pack(anchor="w", pady=(12, 4))
@@ -464,6 +474,11 @@ class App:
         self.show_taught()
 
     def start(self):
+        wrong = plan.slot_wrong(self.cfg)
+        if wrong:
+            self.tabs.select(0)
+            self.status.set(wrong)
+            return messagebox.showwarning("Robo Macro", wrong, parent=self.root)
         if not self.ctl.go(control.challenge, "The Robo Bear Challenge"):
             self.status.set("Already running")
 

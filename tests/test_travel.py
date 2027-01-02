@@ -60,7 +60,7 @@ def test_the_sprinkler_keeps_the_count_right(walker, monkeypatch):  # noqa: F811
     spot = me["at"]
     assert g.spr[0] == g.at and g.spr[1] == "field:Sunflower"
 
-    def sprinkler(expect=None):
+    def sprinkler(expect=None, near=None):
         g._count()  # (the world moves on while the key is down)
         r, d = chain.seen_at(spot, me["at"], g.yaw)
         return 960 + r * 41, 504 + d * 30

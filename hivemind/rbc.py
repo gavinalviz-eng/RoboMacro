@@ -633,6 +633,18 @@ ITEMS = {"Blue Extract": ("blueExtract", 600, 1), "Red Extract": ("redExtract", 
          "Purple Potion": ("purplePotion", 900, 1), "Super Smoothie": ("superSmoothie", 1200, 1)}
 
 
+GUMDROP_EVERY = 2.2  # seconds: the game takes one every 2
+
+
+def gumdrop_slot(ctl):
+    """The hotbar slot you said your Gumdrops are in, or 0."""
+    try:
+        n = int(ctl.cfg("rbc.gumdropSlot", 0) or 0)
+    except (TypeError, ValueError):
+        return 0
+    return n if 1 <= n <= 7 else 0
+
+
 def items_for(todo, left, rnd, last_round, field=None, hive="Blue", bag=0):
     """Which items would help this round now. None in a round that's being won anyway, and none in one that's lost:
     "behind" = at the pace so far it would take more than ~85% of the time but still at least half gets done."""
@@ -1628,9 +1640,11 @@ def _play(g, ctl, quest, state):
             state["give_up"] = state["round"] > 1 and state["round"] not in mowers.ROUNDS and as_good_as_lost(todo, pace, last["left"])
             state["hopeless"] = pace < 0.95 and last["left"] < 150 and any(o["done"] < 1 for o in todo)
             want = plan.materials_due(ctl.cfg("rbc.materials", []), state, time.time())
-            if state["goo"] and any(o["kind"] == "goo" and o.get("done", 0) < 1 for o in todo) and "Gumdrops" not in want \
-                    and time.time() - state["used_at"].get("Gumdrops", 0) >= ITEMS["Gumdrops"][1]:
-                want.append("Gumdrops")  # no Gumdrops, no goo
+            if slot_key and "Gumdrops" in want:  # (from your materials: by their key as well, without the Inventory)
+                want.remove("Gumdrops")
+                state["used_at"]["Gumdrops"] = time.time()
+                state["used_round"]["Gumdrops"] = state["used_round"].get("Gumdrops", 0) + 1
+                drops["left"] += plan.amount(ctl.cfg("rbc.materials", []), "Gumdrops", state["round"]) or 1
             if want:
                 state["want"] = want
                 raise _Enough("using " + ", ".join(want))
@@ -1661,6 +1675,26 @@ def _play(g, ctl, quest, state):
         sample, seen = g.bag_sample, {"t": time.time(), "gone": 0, "swing": time.time(), "look": 0.0, "enough": 0,
                                       "bars": [], "died": False, "start": time.time(), "sure": time.time()}
         doubt = []  # the reason to look from above
+        slot_key = gumdrop_slot(ctl) if field != "hive" else 0
+        drops = state.get("drops") or {}
+        if drops.get("round") != state["round"]:  # (kept for the whole round, over all its trips to a field)
+            drops = state["drops"] = {"round": state["round"], "t": 0.0, "left": 0, "n": 0, "goo": None, "vain": 0}
+
+        def gumdrops():
+            """One more Gumdrop where you walk, by its hotbar key, while the quest wants goo (no Gumdrops, no goo)."""
+            goo = [o.get("done", 0) for o in todo if o["kind"] == "goo" and o.get("done", 0) < 1] if state["goo"] else []
+            if not slot_key or not (goo or drops["left"]) or time.time() - drops["t"] < GUMDROP_EVERY:
+                return
+            if not drops["n"]:
+                ctl.log(f"Round {state['round']}: using Gumdrops (hotbar slot {slot_key})" + (" for the goo" if goo else ""), "info")
+            drops["t"], drops["left"], drops["n"] = time.time(), max(0, drops["left"] - 1), drops["n"] + 1
+            win.tap(str(slot_key))
+            if goo:
+                drops["vain"] = drops["vain"] + 1 if drops["goo"] == goo[0] else 0
+                drops["goo"] = goo[0]
+                if drops["vain"] >= 25 and not state.get("drops_told"):
+                    state["drops_told"] = True
+                    ctl.log(f"The goo isn't going up. Are your Gumdrops really in hotbar slot {slot_key}, and do you have any left?", "warn")
         hunt, mown = state.get("hunt"), []  # mown: (time, the Cogmower goal as it was)
         hunting = bool(hunt) and hunt.at == field and mowers.goal(todo, state["round"]) is not None
         looks, grown = [], []  # sprinkler sights, and (time, how much of the quest is done)
@@ -1682,6 +1716,7 @@ def _play(g, ctl, quest, state):
                 raise _Enough("round over")
             if not seen["gone"]:
                 glance(img)
+                gumdrops()
             left = last["left"] - (time.time() - last["t"])
             if state["give_up"]:
                 raise _Enough("this round can't be won any more: ending the challenge for its rewards now")
@@ -2110,7 +2145,7 @@ def _run(g, ctl, passes=0):
     hive = hive if hive in HOME_FIELD else "Blue"
     used, best, why = 0, 0, ""
     drives = plan.drives_to_buy(ctl.cfg("rbc.drives", {})) if ctl.cfg("rbc.buyDrives", False) else ()
-    state = {"hive": hive, "round": 0, "bees": [], "stop_round": stop_round, "keep_cogs": 0, "used_round": {}, "missing": set(), "drives_used": {}, "sold_out": set(), "cogs": 0, "bought": [], "best": 0, "why": "", "reserve": 0, "locked": "", "used_at": {}, "owned": {}, "drive_misses": 0, "goo": bool(ctl.cfg("rbc.gooQuests", True)),
+    state = {"hive": hive, "round": 0, "bees": [], "stop_round": stop_round, "keep_cogs": 0, "used_round": {}, "missing": set(), "drives_used": {}, "sold_out": set(), "cogs": 0, "bought": [], "best": 0, "why": "", "reserve": 0, "locked": "", "used_at": {}, "owned": {}, "drive_misses": 0, "goo": bool(ctl.cfg("rbc.gooQuests", True)) and gumdrop_slot(ctl) > 0,
              "give_up": False, "joined": False,  # joined: a challenge from before, upgrades unknown
              "try_drives": False,  # drives are known to be left
              "hopeless": False, "drives": drives, "save": bool(drives)}

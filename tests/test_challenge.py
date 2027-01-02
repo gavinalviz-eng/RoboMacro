@@ -404,8 +404,38 @@ def test_a_drive_you_cant_pay_isnt_tried_forever(play):
 
 def test_goo_quest_uses_gumdrops(play):
     W = World({"Gumdrops": 500}, goo=True)
-    play(W, stopRound=1)
-    assert len([u for u in W.used if u[1] == "Gumdrops"]) >= 20
+    win.events.clear()
+    r = play(W, stopRound=1, gumdropSlot=4)
+    pressed = win.events.count(("down", "4"))
+    assert 30 <= pressed <= 75, (pressed, text(r))  # all along the two minutes, never quicker than the game takes them
+    assert W.used == [] and "using Gumdrops (hotbar slot 4) for the goo" in text(r)  # the Inventory stays shut
+
+
+def test_no_gumdrops_without_a_slot_or_a_goo_quest(play):
+    win.events.clear()
+    play(World({"Gumdrops": 500}, goo=True), stopRound=1)
+    play(World({"Gumdrops": 500}), stopRound=1, gumdropSlot=4)
+    assert not [e for e in win.events if e[1] in "1234567" and e[1] == "4"]
+    assert [rbc.gumdrop_slot(types.SimpleNamespace(cfg=lambda k, d, v=v: v)) for v in (0, "", None, "x", 8, "3", 7)] == [0, 0, 0, 0, 0, 3, 7]
+
+
+def test_gumdrops_from_your_materials_go_by_the_key_too(play):
+    win.events.clear()
+    W = World({"Gumdrops": 500})
+    r = play(W, stopRound=1, gumdropSlot=4, materials=[dict(item="Gumdrops", rounds="1", amount=5, every=0)])
+    assert win.events.count(("down", "4")) == 5 and W.used == [], text(r)
+
+
+def test_a_wrong_gumdrop_slot_is_told(play):
+    r = play(World({"Gumdrops": 500}, goo=True, stray=1, slow=True, lose_at=1), stopRound=1, gumdropSlot=4)
+    assert text(r).count("Are your Gumdrops really in hotbar slot 4") == 1, text(r)
+
+
+def test_it_does_not_start_without_the_gumdrops_slot():
+    wrong = lambda goo, slot, spr="Supreme": plan.slot_wrong(
+        {"rbc": {"gooQuests": goo, "gumdropSlot": slot}, "settings": {"sprinkler": spr, "sprinklerKey": 1}})
+    assert "Pick the hotbar slot" in wrong(True, 0) and not wrong(False, 0) and not wrong(True, 4)
+    assert "both set to hotbar slot 1" in wrong(True, 1) and not wrong(True, 1, "None")
 
 
 def test_missed_ways_are_taken_again(play):

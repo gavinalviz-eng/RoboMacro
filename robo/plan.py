@@ -140,6 +140,17 @@ def drives_due(materials, state):
     return {c for c, n in want.items() if state["drives_used"].get(c, 0) < n}
 
 
+def slot_wrong(cfg):
+    """What's wrong with the Gumdrops' hotbar slot, or ""."""
+    slot = cfg["rbc"].get("gumdropSlot", 0)
+    if not slot:
+        return "Pick the hotbar slot your Gumdrops are in first, or turn off goo quests. Both are in the Challenge tab." \
+            if cfg["rbc"].get("gooQuests", True) else ""
+    if cfg["settings"].get("sprinkler") != "None" and str(slot) == str(cfg["settings"].get("sprinklerKey")):
+        return f"Your Gumdrops and your sprinkler are both set to hotbar slot {slot}. Change one of them."
+    return ""
+
+
 # ------------------------------------------------------------------ the drive shop
 def drives_to_buy(cfg):
     """{"White": {"on": True, "max": 0}, ...} -> {"White": 0, ...} of the ones switched on (0 = no limit)."""

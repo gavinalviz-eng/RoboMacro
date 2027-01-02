@@ -798,24 +798,54 @@ class Game:
                 win.key_up(k)
         return tiles
 
-    def locate_sprinkler(self, expect=None):
+    def saturators(self, img):
+        """[(x, y)] of every Supreme Saturator in a picture of the whole window: this engine's finder, else Natro 1.2.0's."""
+        from . import drift
+        top = self.offset() + 75
+        img = img[top:self.h - 150]
+        return [(x, y + top) for x, y in self._blocks(img, top, 6) or drift.natro(img)]
+
+    def locate_sprinkler(self, expect=None, near=None):
         """Client (x, y) of the sprinkler's saturator glow nearest the screen centre, or None. Natro's
         nm_LocateSprinkler: an 11x13 patch of the saturator's cyan (1, 216, 255) within 50 per channel, searched
         below the top 75 px (and above the hotbar). expect: (tiles right, tiles down) from your feet to where it
         should be (look-down view, see ground): the one nearest there and within SPRINKLER_OFF tiles, however many
-        show (a yellow balloon in the next field passes for one too)."""
+        show (a yellow balloon in the next field passes for one too).
+        While gathering (self.steady) yours is told from others by where your steps say it is. near: where it was on the screen
+        a moment ago, while walking back to it."""
         top = self.offset() + 75
         full_img = self.shot(0, top, self.w, self.h - top - 150)  # not the hotbar: cyan slots by yellow icons
+        steady = getattr(self, "steady", None)
+        from . import drift
+        if expect is None and (near or steady):
+            found = [(x, y + top) for x, y in self._blocks(full_img, top, 6) or drift.natro(full_img)]
+            if near:
+                p = min(found, key=lambda p: math.dist(p, near), default=None)
+                return p if p and math.dist(p, near) < 0.15 * self.w else None
+            got = steady.pick(found)
+            return got and got[0]
+        found = self._blocks(full_img, top, 2 if expect is None else 6)
+        if expect is not None:
+            off = lambda p: math.dist(ground(p[0], p[1] + top, self.w, self.h) or (99, 99), (expect[0], expect[1] + GLOW_UP))
+            p = min(found, key=off, default=None)
+            return (p[0], p[1] + top) if p and off(p) <= SPRINKLER_OFF else None
+        found = found or drift.natro(full_img)
+        if len(found) == 1 and (found[0][0] - self.w / 2) ** 2 + (found[0][1] + top - self.h / 2) ** 2 <= 550 ** 2:
+            return found[0][0], found[0][1] + top
+        return None
+
+    def _blocks(self, full_img, top, most):
+        """[(x, y)] of up to `most` sprinklers in a picture that starts `top` px down the window, the nearest to its middle first."""
         img = full_img[::2, ::2, :3].astype(np.int16)  # half size: ~4x faster, the patch is still 5x6 there
         on = (np.abs(img - SATURATOR) <= 50).all(-1)
         if on.sum() < 5 * 6:
-            return None
+            return []
         # whole 5x6 (half-size) blocks of it, via a summed-area table
         sat = np.pad(on.cumsum(0, dtype=np.int32).cumsum(1), ((1, 0), (1, 0)))
         full = (sat[6:, 5:] - sat[:-6, 5:] - sat[6:, :-5] + sat[:-6, :-5]) == 5 * 6
         ys, xs = np.nonzero(full)
         if not len(ys):
-            return None
+            return []
         cx, cy = xs * 2 + 5, ys * 2 + 6  # back to full-size client pixels (below `top`)
         # Nearest the centre first, but it needs the Saturator's yellow disc right by the cyan: on their own,
         # the cyan matched bubble rings, Blue Bomb rings and the hive's cyan pad too (top-down test, 2026-12-09:
@@ -849,15 +879,9 @@ class Game:
                 found.append((x, y))
             else:
                 rejected.append((x, y))
-            if len(rejected) >= 12 or len(found) >= (2 if expect is None else 6):
+            if len(rejected) >= 12 or len(found) >= most:
                 break
-        if expect is not None:
-            off = lambda p: math.dist(ground(p[0], p[1] + top, self.w, self.h) or (99, 99), (expect[0], expect[1] + GLOW_UP))
-            p = min(found, key=off, default=None)
-            return (p[0], p[1] + top) if p and off(p) <= SPRINKLER_OFF else None
-        if len(found) == 1 and (found[0][0] - self.w / 2) ** 2 + (found[0][1] + top - self.h / 2) ** 2 <= 550 ** 2:
-            return found[0][0], found[0][1] + top
-        return None
+        return found
 
     @staticmethod
     def _lamp(img):
@@ -1717,9 +1741,12 @@ class Game:
             self.ctl.sleep(0.25)
             p = self.locate_sprinkler()
         from . import chain
+        steady, self._drift_seen = getattr(self, "steady", None), p is not None
         if p is None or (box_x[0] <= p[0] <= box_x[1] and box_y[0] <= p[1] <= box_y[1]):
             if p is not None:
                 chain.pin(self)
+                if steady:
+                    steady.centred(p)
             return None
         start, t0 = p, time.time()
         dbg = getattr(self, "drift_debug", None)  # test scripts: a folder for a picture of each correction
@@ -1728,7 +1755,7 @@ class Game:
             im = Image.fromarray(self.shot(0, 0, self.w, self.h).astype("uint8"))
             ImageDraw.Draw(im).rectangle((p[0] - 20, p[1] - 20, p[0] + 20, p[1] + 20), outline="red", width=4)
             im.resize((self.w // 2, self.h // 2)).save(f"{dbg}/drift_{time.strftime('%H%M%S')}.jpg", quality=80)
-        held = set()
+        held, last = set(), p
         try:
             # Natro: 300 x 20 ms. Here a look takes ~60 ms, so cap the time itself: chasing something that isn't
             # the sprinkler must not walk far
@@ -1739,7 +1766,7 @@ class Game:
                     t_lost = time.time()
                     while p is None and time.time() - t_lost < 0.5:
                         self.ctl.sleep(0.02)
-                        p = self.locate_sprinkler()
+                        p = self.locate_sprinkler(near=last)
                     if p is None:
                         break
                     for k in held:
@@ -1754,12 +1781,15 @@ class Game:
                 if not held:
                     break
                 self.ctl.sleep(0.02)
-                p = self.locate_sprinkler()
+                last = p
+                p = self.locate_sprinkler(near=last)
         finally:
             for k in held:
                 win.key_up(k)
         if p is not None and box_x[0] <= p[0] <= box_x[1] and box_y[0] <= p[1] <= box_y[1]:
             chain.pin(self)
+        if steady:
+            steady.centred(p or last)
         return start, p, round(time.time() - t0, 1)
 
     def walk(self, tiles, keys, glide=False, max_hops=99, interruptible=False):
@@ -3027,6 +3057,11 @@ class Game:
                      f"other {', '.join(sorted(self.other_speed_buffs())) or 'none'})", "info")
         self.hotbar("Gather start", field)
         t0 = self.clock()
+        self.steady = None
+        if drift and not turns:
+            from .drift import Steady
+            self.steady = Steady(self, self.ctl.cfg("settings.sprinkler", "Supreme") == "Supreme")
+            self.steady.centre()
         stall = float(self.ctl.cfg("settings.lostCheckSecs", 60) or 0)
         best, last_gain, last_text, last_check = -1, self.clock(), None, 0.0  # (a pause isn't "no pollen")
         win.mouse_button(True)  # the mouse was put in place before shift-lock (above)
@@ -3152,6 +3187,9 @@ class Game:
                             left -= 1.0
                             self.bag_sample()
                     keys = op[2]
+                    if op[0] == "walk" and self.steady:
+                        self.steady.settle()
+                        left = self.steady.leg(left, keys)
                     while op[0] == "walk":
                         out = self._at_edge(keys)
                         if out:  # only the key that leads out is let go: a diagonal leg carries on along the edge
@@ -3241,12 +3279,16 @@ class Game:
                         last_gain = self.clock()
                 if lookout and not self._bag_full:
                     lookout.back()
-                fixed = drift and not self._bag_full and self.drift_compensate()
+                steady, self._drift_seen = self.steady, False
+                fixed = drift and not self._bag_full and (not steady or steady.supreme) and self.drift_compensate()
+                by = steady and not self._bag_full and not self._drift_seen and steady.lap()
+                if by and by[1] >= 1:
+                    self.ctl.log(f"Drift correction: {by[1]:.1f} tiles off by {by[0]}; walked back", "info")
                 if fixed:
                     (sx, sy), _, secs = fixed
                     self.ctl.log(f"Drift correction: sprinkler was {sx - self.w // 2:+d}, {sy - self.h // 2:+d} px "
                                  f"from the middle; walked back for {secs:g}s", "info")
-                elif c("toMiddle") and drift and not self._bag_full and self.locate_sprinkler() is None:
+                elif c("toMiddle") and drift and not by and not self._bag_full and self.locate_sprinkler() is None:
                     # out of sight (behind balloons, or too far off): line up on the wall again, like at the start
                     (wall, n), *rest = c("toMiddle")
                     self.walk(n + 16, wall)
@@ -3261,6 +3303,9 @@ class Game:
                 qev.set()
             reads.set()
             self._reading = None
+            steady, self.steady = self.steady, None
+            if steady and steady.fixes:
+                self.ctl.log(f"Drift: put right {steady.fixes} times on the way, {steady.most:.1f} tiles at most", "info")
             self._bag_watch = None  # stop sampling: walks outside gathering never stop for the bag
             self._leg_stop = self._rooms = None
             looking.clear()

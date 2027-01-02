@@ -26,9 +26,8 @@ class Lookout:
         self.home, self.quiet = g._where(), 0.0
 
     def start(self):
-        if self.dodger or self.seeker or self.chaser:
-            self.on = True
-            threading.Thread(target=self._watch, daemon=True).start()
+        self.on = True  # (also with nothing to dodge or fetch: the drift correction looks through it)
+        threading.Thread(target=self._watch, daemon=True).start()
         return self
 
     def stop(self):
@@ -47,6 +46,8 @@ class Lookout:
         g = self.g
         me, t = g._where(CAM_LAG), time.time()
         img = g.shot(0, 0, g.w, g.h)
+        if getattr(g, "steady", None):
+            g.steady.look(img, me, t)
         down = (lambda x, y, w, h, *_: ground(x, y, w, h)) if g.tilted else mechs.flat  # (Pine Tree is gathered looking down)
         if self.dodger:
             self.dodger.look(img, me, t, down)

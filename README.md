@@ -21,7 +21,7 @@ You need 35 bees for the Pepper and Coconut fields; with fewer it uses Strawberr
 
 1. Buys the drives you ticked, if you have the cogs.
 2. Flies to Robo Bear, starts the round, and picks a quest, a bee and your upgrades.
-3. Goes to the field the quest needs and gathers until the quest is done. Goo quests use Gumdrops.
+3. Goes to the field the quest needs and gathers until the quest is done. Goo quests use Gumdrops: put them in your hotbar and pick that slot in the **Challenge** tab. It presses the key every 2 seconds while it walks and doesn't open your inventory. It won't start until you pick a slot or turn off goo quests.
 4. Uses your materials for that round.
 
 Then it goes back to Robo Bear for the next round, or ends the challenge at the round you set.
@@ -53,7 +53,7 @@ The macro resets only when it has to. It walks from field to field, and back to 
 
 **When a way misses,** the next try takes another one: on foot instead of by cannon, or the other way round.
 
-**Position check:** when it lands in a field it looks at the ground from above and matches it with the map. While it gathers it keeps watching for your sprinkler and for the quest going up. Your Supreme sprinkler also keeps its count of where you stand right. If bubbles or walls hide a field's edges, it goes by the colours of the flowers around you. With no sign of the sprinkler or the quest for 14 seconds it looks from above again, and goes back if it's in the wrong place. The line under the buttons shows what it sees.
+**Position check:** when it lands in a field it looks at the ground from above and matches it with the map. While it gathers it keeps watching for your sprinkler and for the quest going up. Your Supreme sprinkler also keeps its count of where you stand right. It corrects drift once a second while it walks, and after every lap it goes back to the middle. If the sprinkler is hidden or isn't a Supreme one, it compares the ground with a picture it took there at the start. If bubbles or walls hide a field's edges, it goes by the colours of the flowers around you. With no sign of the sprinkler or the quest for 14 seconds it looks from above again, and goes back if it's in the wrong place. The line under the buttons shows what it sees.
 
 **Sprinkler:** pick yours and its hotbar slot in **Setup and path test**. It's placed at the start of every gather, and placed again if it doesn't show.
 
